@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+#
+# pi-yolo — start pi with PI_PERMISSION_AUTO=1 so the permission gate
+# auto-accepts without prompting. Forwards any extra args to pi.
+#
+# Usage:
+#   pi-yolo                # interactive session
+#   pi-yolo -p "prompt"    # one-shot prompt
+#   pi-yolo -c             # continue most recent session
+#   pi-yolo --help
+set -euo pipefail
+
+usage() {
+  cat <<EOF
+Usage: $(basename "$0") [pi-args...]
+
+Starts pi with PI_PERMISSION_AUTO=1 so the permission gate auto-accepts
+without prompting. Any arguments are forwarded to pi.
+
+Examples:
+  pi-yolo
+  pi-yolo -p "summarise this repo"
+  pi-yolo -c
+EOF
+}
+
+if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+  usage
+  exit 0
+fi
+
+export PI_PERMISSION_AUTO=1
+exec pi "$@"

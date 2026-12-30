@@ -1,0 +1,832 @@
+#!/usr/bin/env bash
+#
+# agent-workspace — turn a directory into a multi-agent pi workspace.
+#
+# A workspace is a tmux session where each window is a separate pi TUI
+# process running in its own cwd. One of those agents is the
+# orchestrator: a chat agent that knows about its peers and can route
+# tasks to them via tmux.
+#
+# Usage:
+#   agent-workspace init [DIR]                     interactive setup
+#   agent-workspace start [DIR]                    boot the tmux session
+#   agent-workspace stop [DIR]                     kill the tmux session
+#   agent-workspace attach [DIR] [AGENT]           attach; optionally focus a window
+#   agent-workspace status [DIR]                   show per-agent state
+#   agent-workspace add [DIR] NAME --cwd PATH --purpose TEXT [opts]
+#   agent-workspace remove [DIR] NAME
+#   agent-workspace list [DIR]                     print workspace.json as a table
+#   agent-workspace edit [DIR]                     open workspace.json in $EDITOR
+#   agent-workspace --help | --version
+#
+# Workspace layout (created by init):
+#   <DIR>/.pi/workspace.json   workspace structure (agents, purposes, tmux session)
+#   <DIR>/WORKSPACE.md         orchestrator customizations (copied from global default)
+#   <DIR>/.pi/settings.json    pi settings for the orchestrator only
+
+set -euo pipefail
+
+VERSION="0.1.0"
+SCRIPT_NAME="$(basename "${BASH_SOURCE[0]}")"
+
+if [[ -t 1 ]]; then
+  GREEN='\033[32m'
+  YELLOW='\033[33m'
+  RED='\033[31m'
+  CYAN='\033[36m'
+  BOLD='\033[1m'
+  DIM='\033[2m'
+  RESET='\033[0m'
+else
+  GREEN=''; YELLOW=''; RED=''; CYAN=''; BOLD=''; DIM=''; RESET=''
+fi
+
+log()  { printf "${GREEN}==>${RESET} %s\n" "$*"; }
+warn() { printf "${YELLOW}warn:${RESET} %s\n" "$*" >&2; }
+err()  { printf "${RED}error:${RESET} %s\n" "$*" >&2; }
+die()  { err "$*"; exit 1; }
+
+usage() {
+  cat <<EOF
+${BOLD}${SCRIPT_NAME}${RESET} — multi-agent pi workspaces backed by tmux
+
+${BOLD}USAGE${RESET}
+  ${SCRIPT_NAME} <command> [DIR] [options]
+
+${BOLD}COMMANDS${RESET}
+  init [DIR]                  Create .pi/workspace.json + .pi/settings.json interactively
+  start [DIR]                 Boot the workspace tmux session
+  stop [DIR]                  Kill the workspace tmux session
+  attach [DIR] [AGENT]        Attach to the session, optionally focus a specific agent's window
+  status [DIR]                Show running state of each agent
+  add NAME [options]          Add an agent to the current workspace
+  remove NAME                 Remove an agent from the current workspace
+  list [DIR]                  Print workspace.json as a table
+  edit [DIR]                  Open workspace.json in \$EDITOR
+  --help, -h                  Show this message
+  --version                   Show version
+
+${BOLD}INIT OPTIONS${RESET}
+  --mode MODE                 Preset bundle for .pi/settings.json:
+                               bare             — agent-workspace + compact + worker
+                                                 (skills: agent-workspace, worker-loop)
+                               personal-assistant
+                                               — bare + genesis + memory + personas
+                                                 (skills: agent-workspace, worker-loop,
+                                                 genesis, memory)
+                             Default: bare.
+  --no-optin                  Skip the post-init optin prompt that lets the
+                             user add more opt-ins. Useful for scripted/CI
+                             invocations.
+
+${BOLD}ADD OPTIONS${RESET}
+  --cwd PATH                  Subdirectory (relative to workspace root or absolute)
+  --purpose TEXT              One-line description of what this agent is for
+  --role ROLE                 orchestrator | subagent (default: subagent)
+  --capabilities CSV          Comma-separated tags (optional)
+
+${BOLD}EXAMPLES${RESET}
+  ${SCRIPT_NAME} init                       # initialize current directory
+  ${SCRIPT_NAME} start                      # boot the workspace
+  ${SCRIPT_NAME} attach kb                  # jump to the 'kb' agent
+  ${SCRIPT_NAME} add arxiv \\
+      --cwd ./research/arxiv \\
+      --purpose "Search and summarize arxiv papers" \\
+      --capabilities "arxiv,research"
+
+${BOLD}ENV${RESET}
+  EDITOR                      Editor for 'edit' (default: \${EDITOR:-vi})
+  AGENT_WORKSPACE_NO_ATTACH   If set, 'start' boots without attaching
+EOF
+}
+
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
+
+# Resolve a DIR argument to an absolute path. Defaults to $PWD.
+resolve_dir() {
+  local d="${1:-$PWD}"
+  if [[ ! -d "$d" ]]; then
+    die "Not a directory: $d"
+  fi
+  (cd "$d" && pwd)
+}
+
+# Find .pi/workspace.json; sets WORKSPACE_DIR + exits 1 if missing.
+WORKSPACE_DIR=""
+WORKSPACE_CONFIG_PATH=""
+
+require_workspace() {
+  local dir="$1"
+  if [[ -f "$dir/.pi/workspace.json" ]]; then
+    WORKSPACE_DIR="$dir"
+    WORKSPACE_CONFIG_PATH="$dir/.pi/workspace.json"
+    return 0
+  fi
+  err "No workspace at $dir (missing .pi/workspace.json)."
+  err "Run '${SCRIPT_NAME} init $dir' first."
+  return 1
+}
+
+# Read a value from workspace.json. Usage: cfg_get '.tmuxSession'
+cfg_get() {
+  local jq_filter="$1"
+  jq -r "$jq_filter" "$WORKSPACE_CONFIG_PATH"
+}
+
+# Mutate workspace.json via a node -e snippet. The snippet receives the
+# parsed config as `cfg` and must reassign it before exit.
+cfg_mutate() {
+  local snippet="$1"
+  CONFIG="$WORKSPACE_CONFIG_PATH" node -e "
+    const fs = require('fs');
+    const cfg = JSON.parse(fs.readFileSync(process.env.CONFIG, 'utf8'));
+    ${snippet}
+    fs.writeFileSync(process.env.CONFIG, JSON.stringify(cfg, null, 2) + '\n');
+  "
+}
+
+require_cmd() {
+  local cmd="$1"
+  local hint="${2:-}"
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    die "Required command '$cmd' not found on PATH. ${hint}"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# init
+# ---------------------------------------------------------------------------
+
+cmd_init() {
+  local dir=""
+  local mode="bare"
+  local skip_optin=false
+
+  # Parse flag-only args first; positional path comes through too.
+  local positional=()
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --mode)        mode="${2:-}"; shift 2 ;;
+      --mode=*)      mode="${1#*=}"; shift ;;
+      --no-optin)    skip_optin=true; shift ;;
+      --help|-h)     usage; exit 0 ;;
+      -*)            die "Unknown option: $1 (try --help)" ;;
+      *)             positional+=("$1"); shift ;;
+    esac
+  done
+
+  case "$mode" in
+    bare|personal-assistant) ;;
+    "")                      mode="bare" ;;
+    *)                       die "Unknown mode: $mode (expected: bare | personal-assistant)" ;;
+  esac
+
+  dir="$(resolve_dir "${positional[0]:-$PWD}")"
+
+  if [[ -f "$dir/.pi/workspace.json" ]]; then
+    warn "Workspace already exists at $dir/.pi/workspace.json"
+    local ans
+    read -r -p "Overwrite? [y/N] " ans
+    [[ "$ans" =~ ^[Yy]$ ]] || { log "Aborted."; exit 0; }
+  fi
+
+  local default_name
+  default_name="$(basename "$dir")"
+  echo ""
+  printf "${BOLD}Workspace setup${RESET} (%s)\n" "$dir"
+  echo ""
+
+  local ws_name
+  read -r -p "Workspace name [${default_name}]: " ws_name
+  ws_name="${ws_name:-$default_name}"
+
+  # Detect immediate subdirectories (skip hidden, skip .pi)
+  local subdirs=()
+  for d in "$dir"/*/; do
+    [[ -d "$d" ]] || continue
+    local base
+    base="$(basename "$d")"
+    [[ "$base" == ".pi" ]] && continue
+    [[ "$base" == .* ]]    && continue
+    subdirs+=("$base")
+  done
+
+  local selected=()
+  if [[ ${#subdirs[@]} -gt 0 ]]; then
+    echo ""
+    echo "Detected subdirectories. Which should be agents?"
+    echo "  (enter numbers separated by spaces, or 'a' for all, 'n' for none)"
+    local i=1
+    for d in "${subdirs[@]}"; do
+      printf "  ${CYAN}%2d${RESET}) %s\n" "$i" "$d"
+      i=$((i+1))
+    done
+    read -r -p "> " selection
+    case "$selection" in
+      a|A) selected=("${subdirs[@]}") ;;
+      n|N|"") selected=() ;;
+      *)
+        for n in $selection; do
+          if [[ "$n" =~ ^[0-9]+$ ]] && (( n >= 1 && n <= ${#subdirs[@]} )); then
+            selected+=("${subdirs[$((n-1))]}")
+          else
+            warn "Skipping invalid selection: $n"
+          fi
+        done
+        ;;
+    esac
+  fi
+
+  # Orchestrator purpose
+  echo ""
+  local orch_purpose
+  read -r -p "Orchestrator purpose [Top-level coordinator]: " orch_purpose
+  orch_purpose="${orch_purpose:-Top-level coordinator. Routes tasks to peer agents based on purpose match; runs autonomously in worker mode when free.}"
+
+  # Per-subagent name + purpose
+  local sub_specs_json="[]"
+  if [[ ${#selected[@]} -gt 0 ]]; then
+    echo ""
+    echo "Per-agent name + purpose (defaults in brackets):"
+    local specs=()
+    for sub in "${selected[@]}"; do
+      local agent_name purpose
+      read -r -p "  Name for '${sub}' [${sub}]: " agent_name
+      agent_name="${agent_name:-$sub}"
+      read -r -p "  Purpose for '${agent_name}': " purpose
+      purpose="${purpose:-Generic assistant for the $agent_name directory.}"
+      specs+=("$(jq -n --arg n "$agent_name" --arg c "$sub" --arg p "$purpose" \
+        '{name:$n, cwd:$c, purpose:$p}')")
+    done
+    sub_specs_json=$(printf '%s\n' "${specs[@]}" | jq -s '.')
+  fi
+
+  # Write workspace.json via node
+  echo ""
+  log "Writing .pi/workspace.json..."
+
+  cd "$dir"
+  mkdir -p .pi
+
+  WS_NAME="$ws_name" ORCH_PURPOSE="$orch_purpose" SUBS="$sub_specs_json" node -e '
+    const fs = require("fs");
+    const cfg = {
+      name: process.env.WS_NAME,
+      tmuxSession: "piws-" + process.env.WS_NAME,
+      agents: [
+        {
+          name: "orchestrator",
+          cwd: ".",
+          role: "orchestrator",
+          purpose: process.env.ORCH_PURPOSE,
+          capabilities: ["routing", "delegation", "chat"],
+        },
+        ...JSON.parse(process.env.SUBS).map((s) => ({
+          name: s.name,
+          cwd: s.cwd,
+          role: "subagent",
+          purpose: s.purpose,
+        })),
+      ],
+    };
+    fs.writeFileSync(".pi/workspace.json", JSON.stringify(cfg, null, 2) + "\n");
+  '
+
+  # Write orchestrator settings.json (extensions/skills it needs).
+  # Paths must be home-relative (matches optin's convention): pi resolves
+  # `~/.pi/agent/extensions/<name>` and `~/.agents/skills/<name>` from the
+  # user's home dir, regardless of where the workspace lives. Project-
+  # relative paths like `extensions/<name>/index.ts` are NOT recognized
+  # in .pi/settings.json — that's only the format for the global
+  # ~/.pi/agent/settings.json exclusions.
+  #
+  # The bundle is selected by --mode:
+  #   bare              — agent-workspace + compact + worker (orchestrator
+  #                       essentials: peer routing, transcript compaction,
+  #                       /worker mode)
+  #   personal-assistant — bare + genesis + memory + personas (turns the
+  #                        workspace into a personal-assistant setup: 15
+  #                        productivity tools + per-day journal + persona/
+  #                        profile/info_hierarchy injection)
+  log "Writing .pi/settings.json (mode: $mode)..."
+
+  SUMMARY="$(MODE="$mode" node -e '
+    const presets = {
+      bare: {
+        extensions: ["agent-workspace", "compact", "worker"],
+        skills:     ["agent-workspace", "worker-loop"],
+      },
+      "personal-assistant": {
+        extensions: ["agent-workspace", "compact", "worker", "genesis", "memory", "personas"],
+        skills:     ["agent-workspace", "worker-loop", "productivity", "memory"],
+      },
+    };
+    const mode = process.env.MODE;
+    const p = presets[mode];
+    if (!p) { process.stderr.write("Unknown mode: " + mode + "\n"); process.exit(2); }
+    const cfg = {
+      extensions: p.extensions.map(n => "~/.pi/agent/extensions/" + n),
+      skills:     p.skills.map(n     => "~/.agents/skills/" + n),
+    };
+    require("fs").writeFileSync(".pi/settings.json", JSON.stringify(cfg, null, 2) + "\n");
+    process.stdout.write(JSON.stringify({mode, extensions: p.extensions, skills: p.skills}));
+  ')"
+
+  # Print a one-line summary of what got enabled, so the user can sanity
+  # check without opening the file.
+  echo ""
+  printf "${GREEN}${BOLD}Enabled by mode '%s':${RESET}\n" "$mode"
+  echo "$SUMMARY" | node -e '
+    const s = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    const render = (label, names) => {
+      if (!names.length) return;
+      console.log(`  ${label}: ${names.join(", ")}`);
+    };
+    render("extensions", s.extensions);
+    render("skills    ", s.skills);
+  '
+  echo ""
+
+  # Seed WORKSPACE.md at the project root (cwdRoot) with the user-
+  # customization template. The base orchestration rules are baked into
+  # the agent-workspace extension (always-on, code-controlled); whatever
+  # the user adds here is an overlay on top of the base. The template
+  # ships in defaults/WORKSPACE.md → ~/.pi/agent/WORKSPACE.md (deployed
+  # by install.sh).
+  #
+  # We COPY rather than embed the content so the local file is editable
+  # without the changes leaking back to global. If the user deletes the
+  # local copy, the extension's cwdRoot → project → global fallback kicks
+  # in and the global file takes over — a soft safety net for "I
+  # accidentally rm'd it" scenarios.
+  #
+  # Peer agents in subdirs won't see this file because the agent-workspace
+  # extension is only loaded into the orchestrator's .pi/settings.json.
+  local global_src=""
+  local local_dst=""
+  local candidate
+  for candidate in workspace.md WORKSPACE.md; do
+    if [[ -f "$HOME/.pi/agent/$candidate" ]]; then
+      global_src="$HOME/.pi/agent/$candidate"
+      local_dst="$candidate"
+      break
+    fi
+  done
+
+  if [[ -z "$global_src" ]]; then
+    die "No global workspace instructions found at ~/.pi/agent/workspace.md or WORKSPACE.md. " \
+        "Run \`bash install.sh\` in your my-agent-skills repo to deploy the default."
+  fi
+
+  if [[ -f "$local_dst" ]]; then
+    log "Keeping existing $local_dst (delete it to fall back to the global default at $global_src)."
+  else
+    cp "$global_src" "$local_dst"
+    log "Seeded $local_dst from $global_src (edit locally to customize; delete to fall back to global)."
+  fi
+
+  # Note any legacy file from the old extension version. The extension
+  # no longer reads it; the user should delete it manually if it's not
+  # needed.
+  if [[ -f ".pi/orchestrator.md" ]]; then
+    warn "Found legacy .pi/orchestrator.md — the extension no longer reads it. " \
+         "The extension reads WORKSPACE.md (or workspace.md) from the workspace root, " \
+         ".pi/, or ~/.pi/agent/. Delete orchestrator.md manually if it's no longer needed."
+  fi
+
+  echo ""
+  printf "${GREEN}${BOLD}Workspace initialized.${RESET}\n"
+  echo ""
+  echo "  Workspace:   $ws_name"
+  echo "  Session:     piws-${ws_name}"
+  echo "  Agents:      $(jq -r '.agents | length' .pi/workspace.json)"
+  echo ""
+  jq -r '.agents[] | "    - \(.name) (\(.role))  \(.purpose)"' .pi/workspace.json
+  echo ""
+  echo "Next: run '${SCRIPT_NAME} start' to boot the workspace."
+
+  # Hand off to optin so the user can add more opt-ins on top of the
+  # mode's bundle. optin pre-selects what's already in settings.json,
+  # so pressing Enter keeps the current selection; the user just adds
+  # whatever else they want.
+  #
+  # Skippable via --no-optin for scripted/CI use. We restore stdin
+  # from /dev/tty if available so optin is interactive even when init
+  # was piped (e.g. test harnesses that pipe answers to the prompts
+  # above). On a fresh tty, stdin is already the tty, so this is a
+  # no-op.
+  if [[ "$skip_optin" == true ]]; then
+    return 0
+  fi
+
+  if ! command -v optin >/dev/null 2>&1; then
+    warn "optin not found on PATH; skipping the post-init optin step."
+    warn "Install with 'bash install.sh' in your my-agent-skills repo, then invoke 'optin' manually to add more extensions."
+    return 0
+  fi
+
+  echo ""
+  printf "${BOLD}optin${RESET} — pick any extra opt-ins you want (Enter to keep the current set, 'q' to quit)\n"
+
+  # If we somehow have no /dev/tty (e.g. fully piped test), fall back to
+  # inheriting stdin. optin will then see EOF on its reads and exit
+  # gracefully, which is fine — we just don't get the picker.
+  if [[ -r /dev/tty ]]; then
+    ( cd "$dir" && exec </dev/tty optin --target "$dir/.pi/settings.json" )
+  else
+    ( cd "$dir" && exec optin --target "$dir/.pi/settings.json" )
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# start
+# ---------------------------------------------------------------------------
+
+cmd_start() {
+  local dir
+  dir="$(resolve_dir "${1:-$PWD}")"
+  require_workspace "$dir" || exit 1
+
+  require_cmd tmux "Install via your package manager."
+  require_cmd pi   "Install pi first: see https://github.com/badlogic/pi-mono"
+
+  local session ws_name agent_count
+  session=$(cfg_get '.tmuxSession')
+  ws_name=$(cfg_get '.name')
+  agent_count=$(cfg_get '.agents | length')
+
+  if tmux has-session -t "$session" 2>/dev/null; then
+    log "Workspace '$ws_name' is already running — attaching."
+    cmd_attach "$dir"
+    return $?  # unreachable; cmd_attach exec's tmux
+  fi
+
+  # Find orchestrator
+  local orch_name orch_cwd
+  orch_name=$(cfg_get '.agents[] | select(.role == "orchestrator") | .name')
+  orch_cwd=$(cfg_get ".agents[] | select(.name == \"$orch_name\") | .cwd")
+  if [[ -z "$orch_name" ]]; then
+    die "No orchestrator defined in workspace.json (need an agent with role: orchestrator)"
+  fi
+  orch_cwd="$(resolve_dir "$dir/$orch_cwd")"
+
+  log "Starting workspace '$ws_name' ($agent_count agents)..."
+
+  # Create session detached with orchestrator as the first window
+  tmux new-session -d -s "$session" -n "$orch_name" -c "$orch_cwd"
+
+  # Set session-wide env vars (inherited by every window)
+  tmux set-environment -t "$session" AGENT_WORKSPACE_ROOT "$dir"
+  tmux set-environment -t "$session" AGENT_WORKSPACE_NAME "$ws_name"
+  tmux set-environment -t "$session" AGENT_WORKSPACE_SESSION "$session"
+
+  # Start pi in orchestrator window
+  tmux send-keys -t "$session:$orch_name" "exec pi" Enter
+  printf "  ${GREEN}+${RESET} %-20s %s  ${CYAN}orchestrator${RESET}\n" "$orch_name" "$orch_cwd"
+
+  # Add a window for each non-orchestrator agent
+  while IFS=$'\t' read -r a_name a_cwd; do
+    [[ -z "$a_name" ]] && continue
+    local abs_cwd
+    abs_cwd="$(resolve_dir "$dir/$a_cwd")"
+    tmux new-window -t "$session" -n "$a_name" -c "$abs_cwd"
+    tmux send-keys -t "$session:$a_name" "exec pi" Enter
+    printf "  ${GREEN}+${RESET} %-20s %s\n" "$a_name" "$abs_cwd"
+  done < <(cfg_get '.agents[] | select(.role != "orchestrator") | "\(.name)\t\(.cwd)"')
+
+  # Each `new-window` makes the new window active. After the loop above the
+  # last-created window is active, not the orchestrator. Select the
+  # orchestrator window so the upcoming attach (or any later attach) lands
+  # on it. Without this, the user attaches and sees the last subagent
+  # instead of the chat surface they actually want.
+  tmux select-window -t "$session:$orch_name"
+
+  echo ""
+  log "Workspace '$ws_name' is up."
+  echo ""
+  echo "  Attach:  ${SCRIPT_NAME} attach"
+  echo "  Status:  ${SCRIPT_NAME} status"
+  echo "  Stop:    ${SCRIPT_NAME} stop"
+
+  if [[ -z "${AGENT_WORKSPACE_NO_ATTACH:-}" ]]; then
+    cmd_attach "$dir"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# stop
+# ---------------------------------------------------------------------------
+
+cmd_stop() {
+  local dir
+  dir="$(resolve_dir "${1:-$PWD}")"
+  require_workspace "$dir" || exit 1
+
+  local session
+  session=$(cfg_get '.tmuxSession')
+
+  if ! tmux has-session -t "$session" 2>/dev/null; then
+    log "Workspace '$session' is not running."
+    exit 0
+  fi
+
+  log "Stopping workspace '$session'..."
+  tmux kill-session -t "$session"
+  log "Stopped."
+}
+
+# ---------------------------------------------------------------------------
+# attach
+# ---------------------------------------------------------------------------
+
+cmd_attach() {
+  local dir="${1:-}"
+  local agent="${2:-}"
+
+  # If single arg and it's a name (not a path), treat as agent
+  if [[ -z "$agent" && -n "$dir" && ! -d "$dir" ]]; then
+    agent="$dir"
+    dir=""
+  fi
+
+  dir="$(resolve_dir "${dir:-$PWD}")"
+  require_workspace "$dir" || exit 1
+
+  local session
+  session=$(cfg_get '.tmuxSession')
+
+  if ! tmux has-session -t "$session" 2>/dev/null; then
+    die "Workspace '$session' is not running. Start it with: ${SCRIPT_NAME} start"
+  fi
+
+  if [[ -n "$agent" ]]; then
+    local exists
+    exists=$(cfg_get ".agents[] | select(.name == \"$agent\") | .name")
+    if [[ -z "$exists" ]]; then
+      die "Agent '$agent' not found in workspace.json"
+    fi
+    exec tmux attach-session -t "$session:$agent"
+  else
+    exec tmux attach-session -t "$session"
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# status
+# ---------------------------------------------------------------------------
+
+cmd_status() {
+  local dir
+  dir="$(resolve_dir "${1:-$PWD}")"
+  require_workspace "$dir" || exit 1
+
+  local session ws_name
+  session=$(cfg_get '.tmuxSession')
+  ws_name=$(cfg_get '.name')
+
+  printf "${BOLD}Workspace:${RESET} %s  ${BOLD}Session:${RESET} %s\n" "$ws_name" "$session"
+  echo ""
+
+  if ! tmux has-session -t "$session" 2>/dev/null; then
+    echo "  ${YELLOW}not running${RESET}"
+    return 0
+  fi
+
+  printf "  ${BOLD}%-20s %-12s %-10s %s${RESET}\n" "AGENT" "ROLE" "STATE" "PURPOSE"
+  echo "  --------------------------------------------------------------------------------"
+
+  while IFS=$'\t' read -r a_name a_role a_purpose; do
+    [[ -z "$a_name" ]] && continue
+    local state
+    if tmux list-windows -t "$session" -F "#{window_name}" 2>/dev/null | grep -Fxq "$a_name"; then
+      state="${GREEN}running${RESET}"
+    else
+      state="${YELLOW}stopped${RESET}"
+    fi
+    printf "  %-20s %-12s %-18b %s\n" "$a_name" "$a_role" "$state" "$a_purpose"
+  done < <(jq -r '.agents[] | [.name, .role, .purpose] | @tsv' "$WORKSPACE_CONFIG_PATH")
+}
+
+# ---------------------------------------------------------------------------
+# add
+# ---------------------------------------------------------------------------
+
+cmd_add() {
+  local dir=""
+  local name=""
+  local cwd=""
+  local purpose=""
+  local role="subagent"
+  local capabilities=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --cwd)          cwd="${2:-}"; shift 2 ;;
+      --purpose)      purpose="${2:-}"; shift 2 ;;
+      --role)         role="${2:-}"; shift 2 ;;
+      --capabilities) capabilities="${2:-}"; shift 2 ;;
+      --help|-h)      usage; exit 0 ;;
+      -*)             die "Unknown option: $1" ;;
+      *)
+        if [[ -z "$name" ]]; then
+          name="$1"
+        else
+          die "Unexpected positional: $1"
+        fi
+        shift
+        ;;
+    esac
+  done
+
+  [[ -z "$name" ]]    && die "add: NAME is required"
+  [[ -z "$cwd" ]]     && die "add: --cwd PATH is required"
+  [[ -z "$purpose" ]] && die "add: --purpose TEXT is required"
+
+  dir="$(resolve_dir "${dir:-$PWD}")"
+  require_workspace "$dir" || exit 1
+
+  if [[ "$role" != "orchestrator" && "$role" != "subagent" ]]; then
+    die "add: --role must be 'orchestrator' or 'subagent'"
+  fi
+
+  if [[ -n "$(cfg_get ".agents[] | select(.name == \"$name\") | .name")" ]]; then
+    die "Agent '$name' already exists in workspace.json"
+  fi
+
+  # Store cwd as relative to workspace root if possible
+  local stored_cwd="$cwd"
+  if [[ "$stored_cwd" == /* ]]; then
+    local rel="${stored_cwd#$dir/}"
+    if [[ "$rel" != "$stored_cwd" ]]; then
+      stored_cwd="$rel"
+    fi
+  fi
+
+  log "Adding agent '$name'..."
+
+  # Build capabilities JSON array
+  local caps_json="[]"
+  if [[ -n "$capabilities" ]]; then
+    caps_json=$(printf '%s' "$capabilities" | jq -R 'split(",") | map(gsub("^\\s+|\\s+$"; "")) | map(select(length > 0))')
+  fi
+
+  # We pass values via env vars to avoid shell-quoting nightmares.
+  AGENT_NAME="$name" AGENT_CWD="$stored_cwd" AGENT_ROLE="$role" \
+    AGENT_PURPOSE="$purpose" AGENT_CAPS="$caps_json" \
+    cfg_mutate "
+      cfg.agents.push({
+        name: process.env.AGENT_NAME,
+        cwd: process.env.AGENT_CWD,
+        role: process.env.AGENT_ROLE,
+        purpose: process.env.AGENT_PURPOSE,
+        capabilities: JSON.parse(process.env.AGENT_CAPS),
+      });
+    "
+
+  echo "  name:     $name"
+  echo "  cwd:      $stored_cwd"
+  echo "  role:     $role"
+  echo "  purpose:  $purpose"
+
+  # If tmux session is running, also create the window
+  local session
+  session=$(cfg_get '.tmuxSession')
+  if tmux has-session -t "$session" 2>/dev/null; then
+    local abs_cwd
+    abs_cwd="$(resolve_dir "$dir/$stored_cwd")" || {
+      warn "Cwd '$stored_cwd' does not exist; not creating tmux window"
+      return 0
+    }
+    tmux new-window -t "$session" -n "$name" -c "$abs_cwd"
+    tmux send-keys -t "$session:$name" "exec pi" Enter
+    log "Started pi in new window '$name'."
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# remove
+# ---------------------------------------------------------------------------
+
+cmd_remove() {
+  local dir=""
+  local name=""
+
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --help|-h) usage; exit 0 ;;
+      -*) die "Unknown option: $1" ;;
+      *)
+        if [[ -z "$name" ]]; then
+          name="$1"
+        else
+          die "Unexpected positional: $1"
+        fi
+        shift
+        ;;
+    esac
+  done
+
+  [[ -z "$name" ]] && die "remove: NAME is required"
+
+  dir="$(resolve_dir "${dir:-$PWD}")"
+  require_workspace "$dir" || exit 1
+
+  if [[ -z "$(cfg_get ".agents[] | select(.name == \"$name\") | .name")" ]]; then
+    die "Agent '$name' not found in workspace.json"
+  fi
+
+  local role
+  role=$(cfg_get ".agents[] | select(.name == \"$name\") | .role")
+  if [[ "$role" == "orchestrator" ]]; then
+    die "Cannot remove the orchestrator. Edit workspace.json manually if you really need to."
+  fi
+
+  log "Removing agent '$name'..."
+
+  local session
+  session=$(cfg_get '.tmuxSession')
+  if tmux has-session -t "$session" 2>/dev/null; then
+    if tmux list-windows -t "$session" -F "#{window_name}" 2>/dev/null | grep -Fxq "$name"; then
+      tmux kill-window -t "$session:$name"
+      log "Killed tmux window '$name'."
+    fi
+  fi
+
+  AGENT_NAME="$name" cfg_mutate "
+    cfg.agents = cfg.agents.filter((a) => a.name !== process.env.AGENT_NAME);
+  "
+  log "Removed from workspace.json."
+}
+
+# ---------------------------------------------------------------------------
+# list
+# ---------------------------------------------------------------------------
+
+cmd_list() {
+  local dir
+  dir="$(resolve_dir "${1:-$PWD}")"
+  require_workspace "$dir" || exit 1
+
+  printf "${BOLD}Workspace:${RESET} %s  ${BOLD}Session:${RESET} %s\n\n" \
+    "$(cfg_get '.name')" \
+    "$(cfg_get '.tmuxSession')"
+
+  printf "  ${BOLD}%-20s %-12s %-30s %s${RESET}\n" "NAME" "ROLE" "CWD" "PURPOSE"
+  echo "  ----------------------------------------------------------------------------"
+
+  jq -r '.agents[] | [.name, .role, .cwd, .purpose] | @tsv' "$WORKSPACE_CONFIG_PATH" | \
+  while IFS=$'\t' read -r n r c p; do
+    printf "  %-20s %-12s %-30s %s\n" "$n" "$r" "$c" "$p"
+  done
+}
+
+# ---------------------------------------------------------------------------
+# edit
+# ---------------------------------------------------------------------------
+
+cmd_edit() {
+  local dir
+  dir="$(resolve_dir "${1:-$PWD}")"
+  require_workspace "$dir" || exit 1
+
+  local editor="${EDITOR:-vi}"
+  exec "$editor" "$WORKSPACE_CONFIG_PATH"
+}
+
+# ---------------------------------------------------------------------------
+# Dispatch
+# ---------------------------------------------------------------------------
+
+main() {
+  if [[ $# -eq 0 ]]; then
+    usage
+    exit 1
+  fi
+
+  case "${1:-}" in
+    -h|--help|help)
+      usage; exit 0
+      ;;
+    --version)
+      echo "${SCRIPT_NAME} ${VERSION}"; exit 0
+      ;;
+    init)        shift; cmd_init "$@" ;;
+    start)       shift; cmd_start "$@" ;;
+    stop)        shift; cmd_stop "$@" ;;
+    attach)      shift; cmd_attach "$@" ;;
+    status)      shift; cmd_status "$@" ;;
+    add)         shift; cmd_add "$@" ;;
+    remove|rm)   shift; cmd_remove "$@" ;;
+    list|ls)     shift; cmd_list "$@" ;;
+    edit)        shift; cmd_edit "$@" ;;
+    *)
+      err "Unknown command: ${1:-}"
+      usage
+      exit 1
+      ;;
+  esac
+}
+
+main "$@"

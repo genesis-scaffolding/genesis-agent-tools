@@ -1,0 +1,7 @@
+{
+  "name": "assistant",
+  "version": "1.0.0",
+  "description": "Personal assistant extension: persona, profile, life_story, and yesterday's memory journal in the system prompt",
+  "type": "module",
+  "dependencies": {}
+}

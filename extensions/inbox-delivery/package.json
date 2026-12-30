@@ -1,0 +1,7 @@
+{
+  "name": "inbox-delivery",
+  "version": "1.0.0",
+  "description": "Deliver inbox envelopes (subagent job callbacks) to the session they target: a 15s poll of the session's own inbox, atomic claim, one combined custom message per cycle",
+  "type": "module",
+  "dependencies": {}
+}

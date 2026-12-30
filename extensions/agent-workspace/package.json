@@ -1,0 +1,10 @@
+{
+  "name": "agent-workspace",
+  "version": "0.1.0",
+  "description": "Multi-agent pi workspace tools. Lets an orchestrator agent discover its peers, send messages, peek at their output, focus the user's tmux view, and spawn or kill agents on the fly. Read .pi/workspace.json from the workspace root.",
+  "type": "module",
+  "scripts": {
+    "test": "npx tsx --test tools/*.test.ts"
+  },
+  "dependencies": {}
+}

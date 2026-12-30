@@ -1,0 +1,176 @@
+version: 1
+
+# NOTE: playwright-cli is deliberately NOT wrapped. The wrapper machinery
+# exists for per-workspace secret config (ntfy's host/token); playwright-cli
+# needs neither, and its usage lore (persistent sessions, chromium-only,
+# screenshot pairing) lives in the web-fetch skill, not in a wrapper --help
+# banner.
+
+external:
+  - name: ntfy
+    wrap: true
+    description: Cross-platform pub-sub push notification CLI.
+    homepage: https://ntfy.sh
+    install:
+      # ntfy ships a static tarball via GitHub Releases; this works
+      # across distros without depending on a package manager. Asset
+      # names use ``ntfy_<ver>_<os>_<arch>.tar.gz`` where <arch> is one
+      # of {amd64, arm64, armv6, armv7}. ``uname -m`` returns ``x86_64``
+      # on amd64 Linux; we map it explicitly.
+      command: |
+        set -e
+        case "$(uname -m)" in
+          x86_64) arch=amd64 ;;
+          aarch64) arch=arm64 ;;
+          armv7l) arch=armv7 ;;
+          armv6l) arch=armv6 ;;
+          *) echo "unsupported ntfy arch: $(uname -m)" >&2; exit 1 ;;
+        esac
+        os=$(uname -s | tr '[:upper:]' '[:lower:]')
+        if [[ "$os" == "darwin" ]]; then
+          asset_pat="${os}_all"
+        else
+          asset_pat="${os}_${arch}"
+        fi
+        url=$(curl -fsSL https://api.github.com/repos/binwiederhier/ntfy/releases/latest \
+              | python3 -c "import json,sys; r=json.load(sys.stdin); print(next((a['browser_download_url'] for a in r['assets'] if '${asset_pat}' in a['name'] and a['name'].endswith('.tar.gz')), ''))")
+        if [[ -z "$url" ]]; then
+          echo "no ntfy release asset matches ${os}/${arch}" >&2
+          exit 1
+        fi
+        tmp=$(mktemp -d)
+        curl -fsSL "$url" | tar -xz -C "$tmp"
+        # The tarball has a versioned subdir (``ntfy_<ver>_<os>_<arch>``);
+        # locate the bare ``ntfy`` binary inside it. ``--strip-components=1``
+        # would be cleaner, but it requires shell-side version parsing.
+        bin=$(find "$tmp" -maxdepth 2 -type f -name 'ntfy' | head -n1)
+        if [[ -z "$bin" ]]; then
+          echo "couldn't locate ntfy binary in tarball at $tmp" >&2
+          ls -la "$tmp" >&2
+          rm -rf "$tmp"
+          exit 1
+        fi
+        install -m 0755 "$bin" "$HOME/.local/bin/ntfy"
+        rm -rf "$tmp"
+      post_check: "command -v ntfy"
+    config:
+      # Per-workspace runtime config. Field names follow ntfy's native
+      # client.yml vocabulary (kebab-cased via ``as_client_yml``) so the
+      # generated config file is a real ntfy client.yml that the wrapped
+      # binary reads directly. The wrapper refuses to exec ntfy when
+      # ``default_host`` is unset — this is the safety guard against
+      # silently publishing to the public ntfy.sh server.
+      path: ".pi/ntfy-config.yaml"
+      format: yaml
+      fields:
+        default_host:
+          required: true
+          example: "https://ntfy.example.com"
+          as_client_yml: "default-host"
+          # Maps our snake-case schema key to ntfy's client.yml key.
+          # The wrapper writes the value into a generated client.yml and
+          # passes --config <tmpfile> to ntfy, since ntfy's default-host
+          # is not configurable via env var.
+        default_topic:
+          required: false
+          example: "personal-alerts"
+          as_env: "NTFY_TOPIC"
+          # ntfy populates the publish positional arg from $NTFY_TOPIC
+          # when not given on the command line. (client.yml's
+          # ``default-topic`` does NOT auto-fill the positional; only
+          # the env var does.)
+        default_token:
+          required: false
+          secret: true
+          as_client_yml: "default-token"
+    commands:
+      - name: publish
+        description: "Publish a message to a topic (my-ntfy publish [topic] [msg]). Set default_topic so the agent can't pick topics it shouldn't."
+      - name: subscribe
+        description: "Subscribe to a topic and stream messages (my-ntfy subscribe <topic>)."
+      - name: list
+        description: "List topics, subscriptions, or users (my-ntfy list [...])."
+    skills: []
+    # Free-text usage lore, printed by the wrapper's --help branch
+    # (after the mechanical banner) so the agent sees it before it
+    # publishes anything. The mechanical banner already says the
+    # wrapper exists, which binary it wraps, and where the config
+    # lives; this block carries the CLI-specific rules.
+    usage_notes: |
+      Tags are a flag, not message text. Pass a tag with --tag (or --tags
+      for several, comma-separated). Never write a bracketed tag into the
+      message body:
+        my-ntfy publish --tag warning "Build failed"
+        my-ntfy publish --tags warning,skull "Build failed"
+
+      The topic is pre-set: default_topic is exported as NTFY_TOPIC, so the
+      topic argument is optional. This publishes to the configured topic:
+        my-ntfy publish "Build failed"
+      The topic is configurable per workspace:
+        my-extensions external config ntfy set default_topic <topic>
+
+  - name: playwright-cli
+    # Unwrapped: no per-workspace config, no secrets. The agent invokes
+    # the binary directly; the global config written below pins
+    # browserName=chromium.
+    wrap: false
+    description: >-
+      Playwright agent CLI: persistent browser automation
+      (open/click/type/screenshot) with chromium as the default browser.
+    homepage: https://playwright.dev/agent-cli/introduction
+    install:
+      # Pinned npm package. The post_check gates the whole command, so
+      # this runs once per machine (until the binary is removed):
+      #   1. global npm install of the pinned CLI version
+      #   2. write the global config pinning browserName=chromium, so
+      #      every `playwright-cli` invocation on this host uses
+      #      Playwright's own cached chromium build, never the host's
+      #      Google Chrome
+      #   3. `playwright-cli install-browser chromium` downloads the
+      #      chromium builds into the shared cache (~/.cache/ms-playwright)
+      #      if missing. It fetches BOTH the headed build (chromium-XXXX)
+      #      and the headless-shell build (chromium_headless_shell-XXXX);
+      #      headless mode (the default) needs the headless shell, which
+      #      the plain `playwright-cli install` workspace command does not
+      #      reliably pull. Idempotent: a present build is skipped.
+      # Note: like the ntfy entry, a pinned version bump in this file
+      # is only picked up on machines where the binary is absent. On
+      # the current machine, remove the global npm package and re-run
+      # install.sh to pick up a bump. The post_check catches the case
+      # where the binary exists but is broken or orphaned (e.g. a node
+      # upgrade moved the global install out from under it): it verifies
+      # the CLI runs and that the chromium build its own playwright-core
+      # declares is in the cache, by asking playwright itself where it
+      # would install. No version or revision is hardcoded, so the check
+      # follows the pin and survives a move to another machine.
+      command: |
+        set -e
+        npm install -g @playwright/cli@0.1.27
+        mkdir -p "$HOME/.playwright"
+        cat > "$HOME/.playwright/cli.config.json" <<'EOF'
+        {
+          "browser": {
+            "browserName": "chromium"
+          }
+        }
+        EOF
+        playwright-cli install-browser chromium
+      post_check: "playwright-cli --version >/dev/null 2>&1 && playwright-cli install-browser chromium --dry-run 2>/dev/null | sed -n 's/.*Install location:[[:space:]]*//p' | head -1 | xargs -r test -d"
+    config: null
+    commands:
+      - name: open
+        description: "Open a URL in the session browser (add --persistent for a disk-backed profile, -s=<name> for a named session)."
+      - name: click
+        description: "Click an element ref (e.g. e15) from the latest snapshot."
+      - name: type
+        description: "Type text into the focused/selected element."
+      - name: press
+        description: "Press a key (e.g. Enter)."
+      - name: check
+        description: "Tick a checkbox or radio element ref."
+      - name: screenshot
+        description: "Save a PNG of the viewport or an element ref; supports --full-page, --filename, --hires."
+      - name: close
+        description: "Close the session browser."
+      - name: list
+        description: "List open browser sessions and their state."

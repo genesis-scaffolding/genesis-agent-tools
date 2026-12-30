@@ -1,0 +1,116 @@
+[
+ {
+  "name": "assistant",
+  "description": "Turns a pi agent into a personalized assistant: injects persona, user profile, info hierarchy, and life story into the system prompt on every turn. Sources: persona + info_hierarchy are local files edited via the Python `personalize` subpackage; profile + life_story live on the genesis server and are edited via `genesis profile ...`. Injection-only \u2014 no tools registered here. The agent's own journal (persona-adjacent memory) is injected from the GAC backend via the `gac` CLI, as is the operating protocol.",
+  "extension": "~/.pi/agent/extensions/assistant",
+  "skill": null
+ },
+ {
+  "name": "user-timestamp",
+  "description": "Prepends a local-timezone stamp line ([YYYY-MM-DD HH:MM TZ]) to every user message at submit time, so the model always has a sense of now without a time-check tool call. Baked in at the input event before the message is persisted, so history is append-only and prompt-cache safe. Steering messages, command input (/skill, /template), and already-stamped pastes pass through untouched.",
+  "extension": "~/.pi/agent/extensions/user-timestamp",
+  "skill": null
+ },
+ {
+  "name": "agent-workspace",
+  "description": "Multi-agent pi workspace tools. Lets an orchestrator agent discover its peers, send messages, peek at their output, focus the user's tmux view, and spawn or kill agents on the fly. Read .pi/workspace.json from the workspace root.",
+  "extension": "~/.pi/agent/extensions/agent-workspace",
+  "skill": "~/.agents/skills/agent-workspace"
+ },
+ {
+  "name": "genesis-productivity",
+  "description": "Productivity system reference (backed by the `genesis` CLI): tasks, recurring task series, projects, journals, focus sessions, profile, life story, and the opt-in gamification layer (stats, XP events, current levels via `xp show`). Documents the data model and the CLI mechanics `--help` does not explain (file-backed flags, batch input, journal shapes, common status/stats/XP routines); the full flag set of any command comes from `--help`. The CLI ships with the my-extensions Python package. For workflow routines (daily planning, daily review, monthly / yearly transitions, start-of-day / end-of-day briefings), see the `productivity-routines` entry.",
+  "extension": null,
+  "skill": "~/.agents/skills/genesis-productivity"
+ },
+ {
+  "name": "arxiv",
+  "description": "arXiv subpackage: search by topic/author/category, fetch metadata for known IDs, and download PDFs. The actual CLI is provided by the my-extensions package \u2014 opt in to the my-extensions entry separately for the bootstrap. Loads the arxiv skill with workflow documentation on Lucene-style query syntax, ID formats, and per-command usage.",
+  "extension": null,
+  "skill": "~/.agents/skills/arxiv"
+ },
+ {
+  "name": "jekyll-landing-page",
+  "description": "Build a polished, single-page Jekyll static site for GitHub Pages \u2014 editable via a settings file, no theme-juggling required.",
+  "extension": null,
+  "skill": "~/.agents/skills/jekyll-landing-page"
+ },
+ {
+  "name": "gmail",
+  "description": "Gmail subpackage + skill: read messages, list inbox, mark as read, and download attachments (PDFs, images, calendar invites) via OAuth 2.0. The CLI ships with the my-extensions Python package; the skill documents the workflow including the email-with-attachments pattern and the \u2248 estimate caveat for pagination. Tokens live in <cwd>/.pi/ (project-scoped) \u2014 requires a one-time OAuth setup before any command works.",
+  "extension": null,
+  "skill": "~/.agents/skills/gmail"
+ },
+ {
+  "name": "web-fetch",
+  "description": "Python web CLI with ddgs search/extract fallback, crawl4ai markdown extraction and screenshots, bounded raw fetch, and prompt-injection defense.",
+  "extension": null,
+  "skill": "~/.agents/skills/web-fetch"
+ },
+ {
+  "name": "slidev",
+  "description": "Slidev presentation skill \u2014 imported from github.com/slidevjs/slidev. Teaches an agent how to build, present, animate, and export developer-focused Slidev decks (Markdown + Vue). Triggers when the user asks to create a Slidev presentation, add slides with code examples, set up animations or layouts, or export/host a Slidev deck.",
+  "extension": null,
+  "skill": "~/.agents/skills/slidev"
+ },
+ {
+  "name": "subagent",
+  "description": "Spawn and manage pi subagents from the CLI (background jobs, live events, model catalog). The CLI ships via the my-extensions Python package; the skill documents the full command grammar, event model, timeout/parallelism semantics, and model catalog. Pre-install: `uv tool install -e .` from the repo root; requires `pi` on PATH.",
+  "extension": null,
+  "skill": "~/.agents/skills/subagent"
+ },
+ {
+  "name": "productivity-routines",
+  "description": "Workflow routines for the genesis productivity system: autonomous start-of-day briefings and end-of-day finalizations, interactive daily planning and daily review, monthly and yearly transitions. Requires the `genesis-productivity` skill for the data model + CLI reference. The CLI ships with the my-extensions Python package.",
+  "extension": null,
+  "skill": "~/.agents/skills/productivity-routines"
+ },
+ {
+  "name": "email-triage",
+  "description": "Triage unread Gmail in one pass: classify each message (FYI / NOISE / BILL / RECEIPT / APPOINTMENT / ATTENTION / SUSPICIOUS), log to <cwd>/handover/inbox/YYYY-MM-DD.md, mark everything read, create Genesis tasks for bills and appointments (after dedup check), and notify via my-ntfy when something needs attention. No drafting, no sending, no random attachment inspection. Pairs with the gmail and productivity skills.",
+  "extension": null,
+  "skill": "~/.agents/skills/email-triage"
+ },
+ {
+  "name": "gac",
+  "description": "Genesis Agent Context backend (backed by the `gac` CLI): persona, operating protocol, daily memory, daily synthesis, and daily handover. Documents the data model, the append/edit/overwrite guidance, and the synthesis workflow. The CLI ships with the my-extensions Python package.",
+  "extension": null,
+  "skill": "~/.agents/skills/gac"
+ },
+ {
+  "name": "coordinate-pipeline",
+  "description": "Shared coordination protocol for multi-stage task pipelines: how the agent advances pipeline tasks and handles human gates. Load together with a pipeline skill that defines the pipeline itself.",
+  "extension": null,
+  "skill": "~/.agents/skills/coordinate-pipeline"
+ },
+ {
+  "name": "coordinate-software-engineering",
+  "description": "The software-engineering pipeline for bug fixes and features in the SE genesis projects. Runs on the coordinate-pipeline skill, which must be loaded first.",
+  "extension": null,
+  "skill": "~/.agents/skills/coordinate-software-engineering"
+ },
+ {
+  "name": "coordinate-content-creation",
+  "description": "The content-creation pipeline for producing and publishing content from a topic. Runs on the coordinate-pipeline skill, which must be loaded first.",
+  "extension": null,
+  "skill": "~/.agents/skills/coordinate-content-creation"
+ },
+ {
+  "name": "pisess",
+  "description": "Read pi coding-agent session transcripts: list the sessions recorded for a working directory, read one session's conversation (user and assistant text by default, everything with --full), and search across sessions for a phrase. The CLI ships with the my-extensions Python package; the skill documents the command grammar and the end-of-day review workflow.",
+  "extension": null,
+  "skill": "~/.agents/skills/pisess"
+ },
+ {
+  "name": "meta-create-orchestration",
+  "description": "Create a new pipeline-orchestration skill (coordinate-<domain>) by working through the design with the user: goal, unit of work and project, the state machine (audited), per-stage details, then the full SKILL.md draft. The generated skill runs on the shared coordinate-pipeline protocol. Trigger: 'create a new orchestration skill', 'design a new pipeline skill', 'I want a new kind of pipeline'.",
+  "extension": null,
+  "skill": "~/.agents/skills/meta-create-orchestration"
+ },
+ {
+  "name": "coordinate-oss-investigation",
+  "description": "Open-source investigation pipeline: a repo identifier plus stated information needs in, a technical dossier out (architecture, stack, deployment/config, execution flow, answers to the needs). Runs on coordinate-pipeline. Triggers: 'advance the investigation tasks', 'investigate <repo>', 'dossier for <repo>'.",
+  "extension": null,
+  "skill": "~/.agents/skills/coordinate-oss-investigation"
+ }
+]

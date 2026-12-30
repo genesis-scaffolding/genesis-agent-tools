@@ -1,0 +1,18 @@
+# npm
+node_modules/
+package-lock.json
+.cptr
+node_modules/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+.pytest_cache/
+
+# Per-project auth tokens + OAuth client credentials (project-scoped secrets).
+.pi/genesis-tokens.json
+.pi/gmail-tokens.json
+.pi/gmail-config.json
+.pi/gac-tokens.json

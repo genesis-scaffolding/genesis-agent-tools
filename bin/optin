@@ -1,0 +1,420 @@
+#!/usr/bin/env bash
+#
+# optin — enable opt-in extensions/skills for the current project.
+#
+# Reads ~/.pi/agent/optin-catalog.json (written by install.sh), shows a
+# multi-select picker of every opt-in item, and writes the chosen set into
+# the project's .pi/settings.json so pi loads them on next session_start.
+#
+# Each catalog entry pairs an extension and a skill under one toggle. Items
+# with only one side (extension-only or skill-only) still work — only the
+# existing side is toggled. This matches the user's mental model of opting
+# in to a capability (e.g. "memory") rather than separate artifacts.
+#
+# Existing entries not managed by this tool (custom extensions, themes, etc.)
+# are preserved unchanged.
+#
+# Backward compatibility: if a project's settings.json references an
+# extension or skill path whose last segment matches a catalog entry's
+# `name`, optin assumes that's the entry's legacy form (from when the entry
+# lived at that path) and migrates to the catalog's current path. This
+# prevents silent breakage when an entry's path changes between installs.
+#
+# Usage:
+#   optin                     # edit opt-in set for current project
+#   optin --list              # print catalog as a table, no writes
+#   optin --target PATH       # write to a specific .pi/settings.json
+#   optin --migrate           # apply path migration, no picker
+#   optin --help              # this message
+#
+# Project-only by design. To change the global set of opt-ins (the
+# exclusions in ~/.pi/agent/settings.json), use `pi config` instead.
+
+set -euo pipefail
+
+CATALOG_FILE="${HOME}/.pi/agent/optin-catalog.json"
+TARGET=""
+LIST_ONLY=false
+MIGRATE_ONLY=false
+
+usage() {
+  cat <<EOF
+Usage: optin [OPTIONS]
+
+Enable opt-in extensions/skills for the current project.
+
+Each picker entry pairs an extension and skill (when both exist). One
+toggle covers both. Items with only one side toggle that side only.
+
+OPTIONS
+  --target PATH    Write to PATH instead of <cwd>/.pi/settings.json
+  --list           Print catalog as a table, no writes
+  --migrate        Apply path migration to settings.json, no picker
+  -h, --help       Show this help
+
+Catalog: ${CATALOG_FILE}
+EOF
+}
+
+# ------------------------------ ANSI helpers ------------------------------
+# Color only when stdout is a TTY AND tput reports color support. Falls back
+# to no-color otherwise so piped output stays clean.
+
+if [[ -t 1 ]] && command -v tput >/dev/null 2>&1 && [[ "$(tput colors 2>/dev/null || echo 0)" -ge 8 ]]; then
+  C_RESET=$(tput sgr0)
+  C_BOLD=$(tput bold)
+  C_DIM=$(tput dim 2>/dev/null || tput sgr0)
+  C_ACCENT=$(tput setaf 6)   # cyan
+  C_OK=$(tput setaf 2)       # green
+  C_WARN=$(tput setaf 3)     # yellow
+else
+  C_RESET="" C_BOLD="" C_DIM="" C_ACCENT="" C_OK="" C_WARN=""
+fi
+
+note()  { printf "%s%s%s\n" "$C_DIM" "$*" "$C_RESET"; }
+ok()    { printf "%s%s%s\n" "$C_OK" "$*" "$C_RESET"; }
+warn()  { printf "%s%s%s\n" "$C_WARN" "$*" "$C_RESET" >&2; }
+hdr()   { printf "\n%s%s%s\n" "$C_BOLD$C_ACCENT" "$*" "$C_RESET"; }
+die()   { warn "$*"; exit 1; }
+
+# ------------------------------ Args ------------------------------
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --target) TARGET="${2:-}"; [[ -z "$TARGET" ]] && die "--target requires a path"; shift 2 ;;
+    --target=*) TARGET="${1#*=}"; shift ;;
+    --list) LIST_ONLY=true; shift ;;
+    --migrate) MIGRATE_ONLY=true; shift ;;
+    -h|--help) usage; exit 0 ;;
+    *) die "Unknown option: $1 (try --help)" ;;
+  esac
+done
+
+# ------------------------------ Load catalog ------------------------------
+
+[[ -f "$CATALOG_FILE" ]] || die "Catalog not found at $CATALOG_FILE — run: bash install.sh"
+
+NAME=()         # catalog entry name (display)
+EXT_PATH=()     # extension path or ""
+SKILL_PATH=()   # skill path or ""
+LABEL=()        # "[ext+skill] name" / "[ext] name" / "[skill] name"
+DESC=()         # short description
+
+# Have Node build bash arrays directly. Bash's IFS-read collapses adjacent
+# delimiters, which loses the distinction between "skill present" and
+# "skill absent". Node-side encoding sidesteps the issue. We write to a
+# temp file and source it, which avoids fragile shell-quoting chains.
+CATALOG_TMP=$(mktemp)
+trap "rm -f '$CATALOG_TMP'" EXIT
+OUT="$CATALOG_TMP" CATALOG="$CATALOG_FILE" node <<'NODE_EOF'
+const fs = require("fs");
+const c = JSON.parse(fs.readFileSync(process.env.CATALOG, "utf8"));
+const shellEscape = (s) => "'" + String(s).replace(/'/g, "'\\''") + "'";
+const names = [], exts = [], skills = [], labels = [], descs = [];
+for (const e of c) {
+  names.push(e.name);
+  exts.push(e.extension ?? "");
+  skills.push(e.skill ?? "");
+  const hasExt = !!e.extension;
+  const hasSk  = !!e.skill;
+  const kind = hasExt && hasSk ? "[ext+skill]" : hasExt ? "[ext]" : "[skill]";
+  labels.push(kind + " " + e.name);
+  descs.push(e.description ?? "");
+}
+const lines = [
+  "NAME=(" + names.map(shellEscape).join(" ") + ")",
+  "EXT_PATH=(" + exts.map(shellEscape).join(" ") + ")",
+  "SKILL_PATH=(" + skills.map(shellEscape).join(" ") + ")",
+  "LABEL=(" + labels.map(shellEscape).join(" ") + ")",
+  "DESC=(" + descs.map(shellEscape).join(" ") + ")",
+];
+fs.writeFileSync(process.env.OUT, lines.join("\n") + "\n");
+NODE_EOF
+source "$CATALOG_TMP"
+
+if [[ ${#NAME[@]} -eq 0 ]]; then
+  note "Catalog is empty — no opt-in items to choose from."
+  exit 0
+fi
+
+# ------------------------------ --list ------------------------------
+
+if [[ "${LIST_ONLY:-false}" == "true" ]]; then
+  hdr "Opt-in catalog ($CATALOG_FILE)"
+  printf "  %-30s %s\n" "ENTRY" "DESCRIPTION"
+  printf "  %-30s %s\n" "------" "-----------"
+  for i in "${!NAME[@]}"; do
+    printf "  %-30s %s\n" "${LABEL[$i]}" "${DESC[$i]}"
+  done
+  exit 0
+fi
+
+# ------------------------------ Target file ------------------------------
+
+if [[ -z "$TARGET" ]]; then
+  TARGET="${PWD}/.pi/settings.json"
+fi
+
+mkdir -p "$(dirname "$TARGET")"
+[[ -f "$TARGET" ]] || echo '{}' > "$TARGET"
+
+# ------------------------------ Read existing selection ------------------------------
+# An opt-in item is "already enabled" if its catalog extension or skill
+# path appears in the target file's extensions or skills array.
+#
+# Backward-compat detection: if settings.json contains a path whose last
+# segment matches a catalog entry's `name`, treat that as the entry's
+# legacy form (from a prior install where the entry lived at that path).
+# Legacy paths count as enabled, but the migration to the current path
+# happens at write time (see below) so a single edit cleans up both.
+
+ALREADY_ENABLED_STDERR="$(mktemp)"
+trap "rm -f '$CATALOG_TMP' '$ALREADY_ENABLED_STDERR'" EXIT
+
+ALREADY_ENABLED="$(TARGET="$TARGET" CATALOG="$CATALOG_FILE" node -e '
+  const fs = require("fs");
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(process.env.TARGET, "utf8")); } catch { cfg = {}; }
+  const cat = JSON.parse(fs.readFileSync(process.env.CATALOG, "utf8"));
+  const ext = Array.isArray(cfg.extensions) ? cfg.extensions : [];
+  const sk  = Array.isArray(cfg.skills) ? cfg.skills : [];
+
+  // Build a name → entry lookup. A path is "legacy" if its last segment
+  // equals an entry name (e.g. ~/.pi/agent/extensions/genesis when the
+  // genesis entry has moved to ~/.pi/agent/extensions/my-extensions).
+  const byName = new Map();
+  for (const e of cat) byName.set(e.name, e);
+  function isManagedOrLegacy(p, side) {
+    if (typeof p !== "string") return false;
+    if (p === (side === "ext" ? e?.extension : e?.skill)) return true;
+    const m = p.match(/\/([^/]+)\/?$/);
+    return m ? byName.has(m[1]) : false;
+  }
+
+  const set = new Set();
+  for (const s of [...ext, ...sk]) if (typeof s === "string") set.add(s);
+  const result = cat.map((e) => {
+    const extP = e.extension || "";
+    const skP  = e.skill || "";
+    // Match either the current path or a legacy form (path whose last
+    // segment equals an entry name).
+    function match(p, side) {
+      if (!p) return false;
+      if (set.has(p)) return true;
+      const m = p.match(/\/([^/]+)\/?$/);
+      const target = side === "ext" ? e.extension : e.skill;
+      // Legacy form: settings has a path whose last segment matches e.name
+      // AND it differs from the catalog current path.
+      if (m && byName.get(m[1]) === e && p !== target) return true;
+      return false;
+    }
+    return (match(extP, "ext") || match(skP, "skill")) ? "true" : "false";
+  });
+  process.stdout.write(result.join(",") + "\n");
+' 2>"$ALREADY_ENABLED_STDERR")"
+
+declare -a SELECTED
+IFS=, read -r -a enabled_arr <<< "$ALREADY_ENABLED"
+for i in "${!NAME[@]}"; do
+  SELECTED+=("${enabled_arr[$i]:-false}")
+done
+
+# ------------------------------ --migrate ------------------------------
+# Rewrite legacy paths in settings.json, write, exit. No picker. Useful for
+# one-shot migrations after a catalog entry's path changes.
+
+if [[ "$MIGRATE_ONLY" == "true" ]]; then
+  TARGET="$TARGET" CATALOG="$CATALOG_FILE" node -e '
+    const fs = require("fs");
+    const path = require("path");
+    const file = process.env.TARGET;
+    let cfg = {};
+    try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch { cfg = {}; }
+    const cat = JSON.parse(fs.readFileSync(process.env.CATALOG, "utf8"));
+    const byName = new Map();
+    const managed = new Set();
+    for (const e of cat) {
+      byName.set(e.name, e);
+      if (e.extension) managed.add(e.extension);
+      if (e.skill) managed.add(e.skill);
+    }
+    const migrated = [];
+    function migrateSide(arr, side) {
+      return arr.map((entry) => {
+        if (typeof entry !== "string") return entry;
+        if (managed.has(entry)) return entry;
+        const m = entry.match(/\/([^/]+)\/?$/);
+        if (!m) return entry;
+        const catEntry = byName.get(m[1]);
+        if (!catEntry) return entry;
+        const newPath = side === "ext" ? catEntry.extension : catEntry.skill;
+        if (!newPath || newPath === entry) return entry;
+        migrated.push(`${side}: ${entry} -> ${newPath}`);
+        return newPath;
+      });
+    }
+    cfg.extensions = migrateSide(cfg.extensions || [], "ext");
+    cfg.skills     = migrateSide(cfg.skills || [], "skill");
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
+    console.log("Wrote " + file);
+    if (migrated.length) {
+      console.log("Migrated legacy paths:");
+      for (const m of migrated) console.log("  " + m);
+    } else {
+      console.log("No legacy paths to migrate.");
+    }
+  '
+  ok "Done."
+  exit 0
+fi
+
+# ------------------------------ Picker ------------------------------
+
+render_picker() {
+  hdr "Opt-in items for $TARGET"
+  if [[ "$LIST_ONLY" != "true" ]]; then
+    note "Toggle by number (e.g. '1 3' or '1,3'). Blank Enter to confirm."
+    note "'a' = select all, 'n' = deselect all, 'q' = quit without changes."
+    echo
+  fi
+  for i in "${!NAME[@]}"; do
+    local mark=" "
+    [[ "${SELECTED[$i]}" == "true" ]] && mark="x"
+    local d="${DESC[$i]}"
+    [[ -z "$d" ]] && d="(no description)"
+    printf "  [%s] %2d. %-30s %s\n" "$mark" "$((i+1))" "${LABEL[$i]}" "${C_DIM}${d}${C_RESET}"
+  done
+  echo
+  local count=0
+  for s in "${SELECTED[@]}"; do [[ "$s" == "true" ]] && count=$((count+1)); done
+  printf "  %d/%d selected.\n" "$count" "${#NAME[@]}"
+}
+
+toggle_indices() {
+  local input="$1"
+  local changed=0
+  # Split on comma or whitespace.
+  local -a tokens
+  read -r -a tokens <<<"${input//,/ }"
+  for tok in "${tokens[@]}"; do
+    [[ -z "$tok" ]] && continue
+    if ! [[ "$tok" =~ ^[0-9]+$ ]]; then
+      warn "Skipping non-numeric input: $tok"
+      continue
+    fi
+    if (( tok < 1 || tok > ${#NAME[@]} )); then
+      warn "Out of range: $tok (valid: 1-${#NAME[@]})"
+      continue
+    fi
+    local idx=$((tok-1))
+    if [[ "${SELECTED[$idx]}" == "true" ]]; then
+      SELECTED[$idx]="false"
+    else
+      SELECTED[$idx]="true"
+    fi
+    changed=$((changed+1))
+  done
+  return $changed
+}
+
+while true; do
+  render_picker
+  printf "%s> %s" "$C_ACCENT" "$C_RESET"
+  IFS= read -r input || true
+  case "$input" in
+    "") break ;;
+    q|Q) note "Aborted. No changes written."; exit 0 ;;
+    a|A) for i in "${!SELECTED[@]}"; do SELECTED[$i]="true"; done ;;
+    n|N) for i in "${!SELECTED[@]}"; do SELECTED[$i]="false"; done ;;
+    *)   toggle_indices "$input" || true ;;
+  esac
+  # Clear screen between picker redraws (only when interactive).
+  if [[ -t 1 ]]; then
+    printf "\033[2J\033[H"
+  fi
+done
+
+# ------------------------------ Diff and write ------------------------------
+
+# Collect the desired set of opt-in paths (both ext and skill sides).
+declare -a WANT_EXT=() WANT_SKILL=()
+for i in "${!NAME[@]}"; do
+  if [[ "${SELECTED[$i]}" == "true" ]]; then
+    [[ -n "${EXT_PATH[$i]}"   ]] && WANT_EXT+=("${EXT_PATH[$i]}")
+    [[ -n "${SKILL_PATH[$i]}" ]] && WANT_SKILL+=("${SKILL_PATH[$i]}")
+  fi
+done
+
+# Use Node for the merge so we preserve other keys and string formatting.
+TARGET="$TARGET" CATALOG="$CATALOG_FILE" WANT_EXT="$(printf '%s\n' "${WANT_EXT[@]:-}")" WANT_SKILL="$(printf '%s\n' "${WANT_SKILL[@]:-}")" node -e '
+  const fs = require("fs");
+  const path = require("path");
+
+  const file = process.env.TARGET;
+  let cfg = {};
+  try { cfg = JSON.parse(fs.readFileSync(file, "utf8")); } catch { cfg = {}; }
+
+  // Catalog: build the set of "managed" paths so we know what we can
+  // safely rewrite without clobbering user custom entries.
+  const cat = JSON.parse(fs.readFileSync(process.env.CATALOG, "utf8"));
+  const managed = new Set();
+  const byName = new Map();
+  for (const e of cat) {
+    if (e.extension) managed.add(e.extension);
+    if (e.skill) managed.add(e.skill);
+    byName.set(e.name, e);
+  }
+
+  const wantExt = new Set(
+    (process.env.WANT_EXT || "").split("\n").filter(Boolean),
+  );
+  const wantSkill = new Set(
+    (process.env.WANT_SKILL || "").split("\n").filter(Boolean),
+  );
+
+  // Migration: rewrite legacy paths to current catalog paths. A path is
+  // "legacy" if its last segment equals a catalog entry name AND it
+  // differs from that entry current extension/skill path. Emit a notice
+  // to stderr so the bash side can display what changed.
+  const migrated = [];
+  function migrateSide(arr, side) {
+    return arr.map((entry) => {
+      if (typeof entry !== "string") return entry;
+      if (managed.has(entry)) return entry;
+      const m = entry.match(/\/([^/]+)\/?$/);
+      if (!m) return entry;
+      const catEntry = byName.get(m[1]);
+      if (!catEntry) return entry;
+      const newPath = side === "ext" ? catEntry.extension : catEntry.skill;
+      if (!newPath || newPath === entry) return entry;
+      migrated.push(`${side}: ${entry} -> ${newPath}`);
+      return newPath;
+    });
+  }
+  cfg.extensions = migrateSide(cfg.extensions || [], "ext");
+  cfg.skills     = migrateSide(cfg.skills || [], "skill");
+
+  // Filter current arrays: keep entries that are NOT managed by this tool.
+  cfg.extensions = cfg.extensions
+    .filter((e) => typeof e !== "string" || !managed.has(e));
+  cfg.skills = cfg.skills
+    .filter((s) => typeof s !== "string" || !managed.has(s));
+
+  // Append the desired managed entries. Preserve order from WANT_*.
+  for (const p of wantExt)   cfg.extensions.push(p);
+  for (const p of wantSkill) cfg.skills.push(p);
+
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(cfg, null, 2) + "\n");
+
+  console.log(`Wrote ${file}:`);
+  console.log(`  extensions: ${cfg.extensions.length} entries (${wantExt.size} opt-in)`);
+  console.log(`  skills:     ${cfg.skills.length} entries (${wantSkill.size} opt-in)`);
+  if (migrated.length) {
+    console.error("Migrated legacy paths:");
+    for (const m of migrated) console.error("  " + m);
+  }
+'
+
+ok "Done. Restart pi in this project to load the new items."

@@ -1,0 +1,46 @@
+[project]
+name = "my-extensions"
+version = "0.1.0"
+description = "Python CLI and library for agent utilities (genesis productivity, etc.)."
+requires-python = ">=3.12"
+dependencies = [
+    "ddgs>=9.16",
+    "httpx>=0.28.1",
+    "pydantic>=2.13.5",
+    "pyyaml>=6.0.3",
+    "typer>=0.27.2",
+    "youtube-transcript-api>=1.2.4",
+]
+
+[project.scripts]
+my-extensions = "my_extensions.cli:main"
+genesis = "my_extensions.genesis.cli:main"
+gac = "my_extensions.gac.cli:main"
+arxiv = "my_extensions.arxiv.cli:main"
+gmail = "my_extensions.gmail.cli:main"
+markitdown = "my_extensions.markitdown.cli:main"
+youtube-transcript = "my_extensions.youtube_transcript.cli:main"
+personalize = "my_extensions.personalize.cli:main"
+pisess = "my_extensions.pisess.cli:main"
+subagent = "my_extensions.subagent.cli:main"
+web = "my_extensions.web.cli:main"
+external = "my_extensions.external.cli:main"
+piext = "my_extensions.piext.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9.27,<0.10.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+package = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.1.1",
+    "pytest-mock>=3.15.1",
+    "responses>=0.26.3",
+]

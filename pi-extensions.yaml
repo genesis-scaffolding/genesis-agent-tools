@@ -1,0 +1,32 @@
+# Pinned pi extension catalog.
+#
+# Each entry is installed by `bash install.sh` (via `my-extensions piext
+# install`) with `pi install <source>`, on a best-effort basis: one
+# failing entry is reported and the rest continue.
+#
+# Version pinning is ENFORCED by the schema (see
+# src/my_extensions/piext/loader.py and docs/pi-extensions.md), not by
+# convention:
+#
+#   * npm sources must be `npm:<pkg>@<exact-version>` — `latest`, `^`,
+#     `~`, `*` and version ranges are rejected at load time.
+#   * git sources must end with `@<ref>` (tag, branch, or commit).
+#
+# The file is copied to ~/.pi/agent/pi-extensions.yaml by the install
+# command so runtime reads (`my-extensions piext list`) see the deployed
+# copy.
+
+version: 1
+
+extensions:
+  - name: pi-vcc
+    source: npm:@sting8k/pi-vcc@0.13.1
+    description: >
+      Smart, fast, lossless session compaction for Pi. No LLM calls:
+      structured, transcript-preserving summaries via pure extraction.
+  - name: pi-loop-police
+    source: npm:pi-loop-police@1.14.1
+    description: >
+      Detects and interrupts thinking/output/tool-call loops in
+      real time: aborts looping streams, blocks repeating tool
+      calls, injects recovery messages, escalates when stuck.
