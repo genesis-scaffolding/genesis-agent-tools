@@ -360,7 +360,11 @@ def resolve_config(
 
     1. ``client_id`` / ``client_secret`` passed by the caller.
     2. ``GMAIL_CLIENT_ID`` / ``GMAIL_CLIENT_SECRET`` environment vars.
-    3. Persisted config under ``<cwd>/.pi/gmail-config.json``.
+    3. Persisted config from the resolved storage (the nearest
+       ancestor's ``.pi/gmail-config.json``, or the pi home's when
+       no ancestor has one). ``cwd=None`` (the implicit case) walks
+       up from the process cwd; an explicit ``cwd`` pins to
+       ``<cwd>/.pi/``.
 
     Raises :class:`GmailNotConfiguredError` if nothing resolves.
     """
@@ -370,11 +374,10 @@ def resolve_config(
     env_secret = os.environ.get("GMAIL_CLIENT_SECRET")
     if env_id and env_secret:
         return GmailConfig(client_id=env_id, client_secret=env_secret)
-    if cwd is not None:
-        from .storage import load_config
-        persisted = load_config(cwd)
-        if persisted is not None:
-            return persisted
+    from .storage import load_config
+    persisted = load_config(cwd)
+    if persisted is not None:
+        return persisted
     raise GmailNotConfiguredError(
         "Gmail OAuth credentials not configured. Provide --client-id and --client-secret, "
         "or set GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET environment variables, "
@@ -423,12 +426,11 @@ def run_auth_flow(
     print a clean message instead of catching exceptions for expected
     failures.
     """
-    effective_cwd = cwd or os.getcwd()
     try:
         config = resolve_config(
             client_id=client_id,
             client_secret=client_secret,
-            cwd=effective_cwd,
+            cwd=cwd,
         )
     except GmailNotConfiguredError as exc:
         return AuthFailure(ok=False, error=str(exc))
@@ -518,11 +520,11 @@ def run_auth_flow(
             expiry=tokens.expiry,
             refresh_obtained_at=refresh_obtained_at,
         )
-        save_config(config, effective_cwd)
-        save_tokens(stored_tokens, effective_cwd)
+        save_config(config, cwd)
+        save_tokens(stored_tokens, cwd)
 
         from .storage import token_paths as _token_paths
-        paths = _token_paths(effective_cwd)
+        paths = _token_paths(cwd)
         testing_expiry = refresh_obtained_at + REFRESH_TOKEN_TESTING_LIFETIME_MS
         return AuthSuccess(
             ok=True,

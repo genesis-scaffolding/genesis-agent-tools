@@ -88,12 +88,12 @@ gmail auth --manual --cwd <workspace>
 
 Classify the failure before choosing a remedy:
 
-- **`invalid_grant` — re-authorise now.** Run `gmail auth --cwd <workspace>`. If the failure recurs within about seven days of the last authorisation, the OAuth app is still in **Testing** publishing status. Re-authorising alone will not fix the recurrence: publish the app once at **Google Cloud Console → APIs & Services → OAuth consent screen → PUBLISH APP**.
-- **`invalid_client` — fix the client, do not just re-authorise.** Re-authorising will not help when the stored client id/secret are wrong or the client was deleted/rotated. Check the OAuth client in the Cloud Console, then run `gmail auth --client-id <id> --client-secret <secret> --cwd <workspace>`.
+- **`invalid_grant` — re-authorise now.** Run `gmail auth --cwd <workspace>` (or `gmail auth` from any directory — storage walks up to the nearest ancestor holding a config/token file, then to the pi home). If the failure recurs within about seven days of the last authorisation, the OAuth app is still in **Testing** publishing status. Re-authorising alone will not fix the recurrence: publish the app once at **Google Cloud Console → APIs & Services → OAuth consent screen → PUBLISH APP**.
+- **`invalid_client` — fix the client, do not just re-authorise.** Re-authorising will not help when the stored client id/secret are wrong or the client was deleted/rotated. Check the OAuth client in the Cloud Console, then run `gmail auth --client-id <id> --client-secret <secret> --cwd <workspace>` (omit `--cwd` to use the implicit walk-up / pi-home resolution).
 - **Transient failure / timeout — retry.** The message says the refresh failed after two attempts and looks transient. Just retry the command; re-authorising is neither needed nor helpful.
-- **Not configured / no token file — configure it.** Run `gmail auth --cwd <workspace>` to create the config and tokens.
+- **Not configured / no token file — configure it.** Run `gmail auth --cwd <workspace>` (or `gmail auth` from anywhere — it writes to the pi home when no ancestor holds a config/token file) to create the config and tokens.
 
-To check without triggering a Gmail call, run `gmail status --probe --cwd <workspace>`. A valid grant prints `Refresh token valid`; an invalid one prints the same classified error as a normal command.
+To check without triggering a Gmail call, run `gmail status --probe --cwd <workspace>` (omit `--cwd` to resolve by walk-up / pi home). A valid grant prints `Refresh token valid`; an invalid one prints the same classified error as a normal command.
 
 ## Workflows
 

@@ -6,9 +6,14 @@ grant), same persistence model, same failure semantics. Only the
 token filename and the user-facing command names differ.
 
 The GAC API uses standard OAuth2 password grant. Tokens are persisted
-to ``<cwd>/.pi/gac-tokens.json`` (chmod 600), project-scoped so each
-workspace can authenticate as a different user. The CLI prompts for
-the password only when no usable tokens are available.
+to ``<cwd>/.pi/gac-tokens.json`` (chmod 600) when a workspace is
+addressed explicitly, and otherwise to the nearest ancestor workspace
+that already holds a tokens file — falling back to the pi home
+(``$PI_CODING_AGENT_DIR``, else ``~/.pi/agent``) when no workspace on
+the way up has one. A project-local file always wins over the shared
+pi home, so a workspace can still authenticate as a different user.
+The CLI prompts for the password only when no usable tokens are
+available.
 
 This module is split into a pure ``TokenStore`` (file I/O only, no HTTP)
 and an ``AuthClient`` that wraps the HTTP ``POST /auth/login`` and
@@ -41,10 +46,11 @@ from typing import Callable, Optional, Protocol
 import httpx
 
 from .models import TokenOut
+from ..utils.pi_paths import PI_DIR_NAME, resolve_pi_dir
 
 
 # ---------------------------------------------------------------------------
-# Token storage paths (project-scoped, mirrors the genesis token store)
+# Token storage paths (walk-up + pi-home fallback, mirrors genesis)
 # ---------------------------------------------------------------------------
 
 
@@ -53,27 +59,39 @@ TOKEN_FILENAME = "gac-tokens.json"
 
 @dataclass(frozen=True)
 class StoragePaths:
-    """Filesystem locations for the GAC token store under ``<cwd>/.pi/``.
+    """Filesystem locations for the GAC token store.
 
-    Multi-user support: each user logs into their own workspace by
-    running ``gac auth login`` from that workspace; the tokens stay
-    isolated per project, so two people can each run a different
-    account in their respective workspaces.
+    Multi-user support: a workspace that carries its own
+    ``.pi/gac-tokens.json`` keeps using it — the file always wins over
+    the shared pi home — so you and your partner can each run a
+    different account in their respective workspaces. Everything else
+    falls back to the pi home, so one login covers the whole box.
     """
 
     tokens_path: Path
 
 
-def token_paths(cwd: Path | str) -> StoragePaths:
-    """Return the per-workspace token path under ``<cwd>/.pi/``.
+def token_paths(cwd: Path | str | None = None) -> StoragePaths:
+    """Return the token path for ``cwd``.
+
+    ``cwd=None`` is the implicit case (no explicit ``--cwd``): the
+    lookup walks up from the process working directory and the nearest
+    ancestor whose ``.pi/`` already holds a tokens file wins; when no
+    ancestor has one, the pi home is used.
+
+    An explicit ``cwd`` is a **hard pin**: the tokens live at
+    ``<cwd>/.pi/gac-tokens.json`` and nowhere else — no walk up, no pi
+    home.
 
     Single source of truth — the tokens file is the only thing that
     holds auth state. The API host and the UI host are persisted inside
     the tokens file itself (set at login time), so there is no separate
     config layer to drift out of sync.
     """
-    cwd = Path(cwd)
-    pi_dir = cwd / ".pi"
+    if cwd is None:
+        pi_dir = resolve_pi_dir(Path.cwd(), TOKEN_FILENAME)
+    else:
+        pi_dir = Path(cwd) / PI_DIR_NAME
     return StoragePaths(
         tokens_path=pi_dir / TOKEN_FILENAME,
     )
@@ -177,11 +195,11 @@ def _response_detail(resp: httpx.Response) -> Optional[str]:
 
 
 class TokenStore:
-    """File-backed token persistence under ``<cwd>/.pi/gac-tokens.json``.
+    """File-backed token persistence under a resolved tokens path.
 
-    The path is required at construction time — there is no implicit
-    global fallback. Callers (the CLI, in particular) resolve the path
-    from the active workspace via :func:`token_paths`.
+    The path is required at construction time — the store never
+    resolves one itself. Callers (the CLI, in particular) resolve the
+    path from the active workspace via :func:`token_paths`.
     """
 
     def __init__(self, path: Path) -> None:
@@ -260,10 +278,9 @@ class AuthClient:
     """Handles password-grant login and refresh-token rotation.
 
     The ``store`` is required at construction — callers must explicitly
-    bind the per-workspace token path. There is no implicit global
-    fallback; if you forgot to construct the client with a store, you
-    get an error at the call site, not silent use of a stale global
-    file.
+    bind the token path they resolved for the active workspace. If you
+    forgot to construct the client with a store, you get an error at
+    the call site, not silent use of a stale file.
     """
 
     def __init__(

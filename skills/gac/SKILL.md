@@ -222,9 +222,8 @@ gac handover delete [--date YYYY-MM-DD] [--json]
 
 `gac persona read`, `gac protocol read`, `gac memory read` and
 `gac synthesis read` cache what they fetched in
-`<cwd>/.pi/gac-cache/` (one file per document; memory and synthesis are
-keyed by day) and serve it for 24 hours, bound to the host in
-`<cwd>/.pi/gac-tokens.json`. A cached read costs no network at all — the
+`.pi/gac-cache/` next to the resolved token file (one file per document; memory and synthesis are
+keyed by day) and serve it for 24 hours, bound to the host in the resolved token file (`<cwd>/.pi/gac-tokens.json` when `--cwd` is given, else the nearest ancestor's, else the pi home's). A cached read costs no network at all — the
 `assistant` extension runs these on every session start, and pi is
 resumed per message, so a warm cache is what keeps a network blip from
 flipping the system prompt.

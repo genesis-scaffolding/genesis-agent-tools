@@ -7,8 +7,9 @@ Command surface:
     genesis auth status [--host ...] [--cwd ...]
     genesis auth logout [--host ...] [--cwd ...]
 
-The hosts live inside the tokens file at ``<cwd>/.pi/genesis-tokens.json``
-— there is no separate config file. Errors exit non-zero with one line on
+The hosts live inside the tokens file (``<cwd>/.pi/genesis-tokens.json``
+when ``--cwd`` is given, otherwise the nearest ancestor's tokens file, or
+the pi home's) — there is no separate config file. Errors exit non-zero with one line on
 stderr and never expose a traceback for an ordinary API or input error.
 
 The sub-app is grafted onto the root app by
@@ -81,7 +82,8 @@ def auth_login(
     ),
     cwd: Optional[Path] = typer.Option(
         None, "--cwd",
-        help="Workspace root for token storage (defaults to $PWD).",
+        help="Pin token storage to <cwd>/.pi/ (no walk-up, no pi home). "
+             "Omit to walk up from $PWD to the pi home.",
     ),
 ) -> None:
     """Log in via OAuth2 password grant and persist tokens.
@@ -92,9 +94,10 @@ def auth_login(
       - username: --user flag > interactive prompt
       - password: --password flag > interactive prompt (no echo)
 
-    Both hosts are persisted inside the tokens file at
-    ``<cwd>/.pi/genesis-tokens.json``, so subsequent commands don't
-    have to be told them again. To switch servers (or workspaces),
+    Both hosts are persisted inside the resolved tokens file
+    (``<cwd>/.pi/genesis-tokens.json`` when ``--cwd`` is given,
+    otherwise the nearest ancestor's tokens file, or the pi home's),
+    so subsequent commands don't have to be told them again. To switch servers (or workspaces),
     run ``genesis auth logout`` first, then ``genesis auth login``
     with the new --api-host.
     """

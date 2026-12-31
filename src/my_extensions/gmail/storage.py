@@ -2,7 +2,10 @@
 
 Two layers live in this module:
 
-1. **File I/O** — config and token JSON files under ``<cwd>/.pi/``.
+1. **File I/O** — config and token JSON files under ``<cwd>/.pi/``
+   when a workspace is addressed explicitly, else in the nearest
+   ancestor whose ``.pi/`` already holds either file, else in the pi
+   home (``$PI_CODING_AGENT_DIR``, else ``~/.pi/agent``).
    Both are written with mode 0o600 via
    :func:`my_extensions.utils.fs.write_json` so secrets don't leak
    into other-readable files.
@@ -30,6 +33,7 @@ from urllib.parse import urlencode
 import httpx
 
 from my_extensions.utils.fs import read_json, write_json
+from my_extensions.utils.pi_paths import PI_DIR_NAME, resolve_pi_dir
 
 
 # ---------------------------------------------------------------------------
@@ -37,27 +41,39 @@ from my_extensions.utils.fs import read_json, write_json
 # ---------------------------------------------------------------------------
 
 
+CONFIG_FILENAME = "gmail-config.json"
+TOKENS_FILENAME = "gmail-tokens.json"
+
+
 @dataclass(frozen=True)
 class StoragePaths:
-    """Filesystem locations for config + tokens under ``<cwd>/.pi/``."""
+    """Filesystem locations for config + tokens (one directory, pair-anchored)."""
 
     config_path: Path
     tokens_path: Path
 
 
-def token_paths(cwd: Path | str) -> StoragePaths:
-    """Return config + token paths under ``<cwd>/.pi/``.
+def token_paths(cwd: Path | str | None = None) -> StoragePaths:
+    """Return config + token paths for ``cwd``.
 
-    Both files live in the project's ``.pi/`` directory — the same
-    convention the original TS extension used. No XDG redirection:
-    Gmail auth is inherently project-scoped (you almost always want
-    a single set of tokens per workspace, not per user globally).
+    ``cwd=None`` is the implicit case (no explicit ``--cwd``): the
+    lookup walks up from the process working directory and the nearest
+    ancestor whose ``.pi/`` already holds *either* file wins (so a
+    half-configured workspace — config present, tokens deleted —
+    re-authenticates locally instead of splitting config and tokens
+    across two directories); when no ancestor has one, the pi home
+    is used.
+
+    An explicit ``cwd`` is a **hard pin**: both files live at
+    ``<cwd>/.pi/`` and nowhere else — no walk up, no pi home.
     """
-    cwd = Path(cwd)
-    pi_dir = cwd / ".pi"
+    if cwd is None:
+        pi_dir = resolve_pi_dir(Path.cwd(), CONFIG_FILENAME, TOKENS_FILENAME)
+    else:
+        pi_dir = Path(cwd) / PI_DIR_NAME
     return StoragePaths(
-        config_path=pi_dir / "gmail-config.json",
-        tokens_path=pi_dir / "gmail-tokens.json",
+        config_path=pi_dir / CONFIG_FILENAME,
+        tokens_path=pi_dir / TOKENS_FILENAME,
     )
 
 
@@ -220,25 +236,25 @@ def is_token_fresh(
 # ---------------------------------------------------------------------------
 
 
-def load_config(cwd: Path | str) -> Optional[GmailConfig]:
+def load_config(cwd: Path | str | None = None) -> Optional[GmailConfig]:
     raw = read_json(token_paths(cwd).config_path)
     return parse_config(raw)
 
 
-def save_config(cfg: GmailConfig, cwd: Path | str) -> None:
+def save_config(cfg: GmailConfig, cwd: Path | str | None = None) -> None:
     write_json(token_paths(cwd).config_path, serialize_config(cfg))
 
 
-def load_tokens(cwd: Path | str) -> Optional[GmailTokens]:
+def load_tokens(cwd: Path | str | None = None) -> Optional[GmailTokens]:
     raw = read_json(token_paths(cwd).tokens_path)
     return parse_tokens(raw)
 
 
-def save_tokens(tokens: GmailTokens, cwd: Path | str) -> None:
+def save_tokens(tokens: GmailTokens, cwd: Path | str | None = None) -> None:
     write_json(token_paths(cwd).tokens_path, serialize_tokens(tokens))
 
 
-def has_tokens(cwd: Path | str) -> bool:
+def has_tokens(cwd: Path | str | None = None) -> bool:
     """True if a tokens file exists on disk (regardless of parseability)."""
     return token_paths(cwd).tokens_path.is_file()
 

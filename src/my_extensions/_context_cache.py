@@ -9,19 +9,23 @@ backends on *every* user message. One network blip flips the rendered
 system prompt to its "unavailable" variant, which invalidates the LLM's
 prefix cache and re-prices the whole conversation.
 
-Caching the fetched payloads under ``<cwd>/.pi/`` takes the network off
-the hot path: a warm read is a file read.
+Caching the fetched payloads next to the token file (the ``.pi/``
+directory holding it — a workspace's, or the pi home's when no workspace
+holds one) takes the network off the hot path: a warm read is a file
+read.
 
 Layout
 ------
-``<cwd>/.pi/<cache_dir>/<key>.json`` — one file per target::
+``<root>/.pi/<cache_dir>/<key>.json`` — one file per target, where
+``<root>`` is the workspace (or the home directory, for a pi-home token)::
 
-    <cwd>/.pi/gac-cache/persona.json
-    <cwd>/.pi/gac-cache/protocol.json
-    <cwd>/.pi/gac-cache/memory-2026-10-22.json
-    <cwd>/.pi/gac-cache/synthesis-2026-10-22.json
-    <cwd>/.pi/genesis-cache/profile.json
-    <cwd>/.pi/genesis-cache/life_story.json
+    <workspace>/.pi/gac-cache/persona.json
+    <workspace>/.pi/gac-cache/protocol.json
+    <workspace>/.pi/gac-cache/memory-2026-10-22.json
+    <workspace>/.pi/gac-cache/synthesis-2026-10-22.json
+    <workspace>/.pi/genesis-cache/profile.json
+    <workspace>/.pi/genesis-cache/life_story.json
+    ~/.pi/gac-cache/persona.json  (pi-home token)
 
 Each file holds ``{"host": ..., "fetched_at": <ISO 8601>, "content": <str>}``.
 
@@ -74,7 +78,7 @@ from .utils.fs import read_json, write_json
 #: up tomorrow without anyone thinking about it.
 CACHE_TTL: timedelta = timedelta(hours=24)
 
-#: Sub-directory names under ``<cwd>/.pi/`` owned by each CLI. They are
+#: Sub-directory names under the cache root's ``.pi/`` owned by each CLI. They are
 #: separate so the two backends never share a namespace.
 GAC_CACHE_DIR = "gac-cache"
 GENESIS_CACHE_DIR = "genesis-cache"

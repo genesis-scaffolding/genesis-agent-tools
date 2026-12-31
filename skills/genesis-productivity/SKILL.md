@@ -38,7 +38,7 @@ transitions, start-of-day / end-of-day briefings) are in the
 
 ### Auth
 
-`genesis auth login --api-host <url> --ui-host <url> --user <name>` (password prompted; `--host` is an alias for `--api-host`). Tokens persist to `<cwd>/.pi/genesis-tokens.json` (chmod 600). The token file is also the config: it records **two** full URLs —
+`genesis auth login --api-host <url> --ui-host <url> --user <name>` (password prompted; `--host` is an alias for `--api-host`). Tokens persist to the resolved token file (chmod 600): `<cwd>/.pi/genesis-tokens.json` when `--cwd` is given, otherwise the nearest ancestor's `.pi/genesis-tokens.json`, or `$PI_CODING_AGENT_DIR/genesis-tokens.json` (else `~/.pi/agent/genesis-tokens.json`) when no ancestor has one. The token file is also the config: it records **two** full URLs —
 
 - `api_host` — the genesis API the tokens were issued against,
 - `ui_host` — the browser GUI base (the Streamlit app).
@@ -333,7 +333,7 @@ Each entry has:
 
 The user's self-description on genesis — name, timezone, who they are and what they do, personal context. Edit via `genesis profile write/edit`; the `assistant` extension auto-loads it into the system prompt on every turn, so the agent does not re-read it on demand. Small (\~3 KB). The server takes a snapshot on every write / edit; `genesis profile history <target>` lists the snapshots and `genesis profile restore <target> --version TS` rolls one back.
 
-`genesis profile read` serves from a local cache in `<cwd>/.pi/genesis-cache/` (24 h TTL, bound to the configured API host), so a warm cache is the normal case. `--fresh` re-fetches and refreshes the cache; `write` / `edit` / `restore` drop the entry they changed. A read that is past its TTL and then fails fails the command rather than serving the stale copy.
+`genesis profile read` serves from a local cache next to the resolved token file (`.pi/genesis-cache/`, 24 h TTL, bound to the configured API host), so a warm cache is the normal case. `--fresh` re-fetches and refreshes the cache; `write` / `edit` / `restore` drop the entry they changed. A read that is past its TTL and then fails fails the command rather than serving the stale copy.
 
 ### Life Story
 

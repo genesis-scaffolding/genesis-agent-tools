@@ -29,7 +29,7 @@ def test_short_transcript_keeps_only_the_conversation():
     session = _session()
     body = render_transcript(session, session.messages)
     assert body.startswith("=== session s-basic01 (")
-    assert "cwd /home/gentran/Documents/my-agent-skills" in body
+    assert f"cwd {session.cwd}" in body  # recorded cwd of the raw fixture
     assert "USER" in body
     assert "ASSISTANT (MiniMax-M3.1-Flash)" in body
     assert "Add a pisess CLI subpackage." in body
