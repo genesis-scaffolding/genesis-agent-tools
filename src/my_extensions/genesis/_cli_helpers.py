@@ -28,6 +28,7 @@ import typer
 from pydantic import ValidationError
 
 from .. import _context_cache as context_cache
+from ..utils.pi_paths import pi_cache_root
 from ..utils.files import (
     resolve_required_text_input,
     resolve_text_input,
@@ -49,7 +50,7 @@ from .models import (
 )
 
 
-#: Cache sub-directory under ``<cwd>/.pi/`` for the genesis profile
+#: Cache sub-directory under the token file's ``.pi/`` for the genesis profile
 #: documents (``profile`` / ``life_story``).
 CACHE_DIR = "genesis-cache"
 
@@ -90,13 +91,15 @@ def _err(msg: str) -> NoReturn:
 
 
 def _token_store(cwd: Optional[Path]) -> TokenStore:
-    """The token store for ``cwd`` (defaults to the process cwd).
+    """The token store for ``cwd``.
 
-    Single place that resolves ``token_paths(cwd or Path.cwd())`` — the
-    tokens file lives at ``<cwd>/.pi/genesis-tokens.json`` and every
-    command that needs it goes through here.
+    Single place that resolves ``token_paths(cwd)`` — ``cwd`` is
+    passed through unchanged: ``None`` (no explicit ``--cwd``) is the
+    implicit case, walking up from the process cwd to the pi home,
+    and an explicit ``cwd`` is a hard pin at ``<cwd>/.pi/``. Every
+    command that needs the tokens file goes through here.
     """
-    return TokenStore(token_paths(cwd or Path.cwd()).tokens_path)
+    return TokenStore(token_paths(cwd).tokens_path)
 
 
 def _resolve_api_host(
@@ -109,16 +112,19 @@ def _resolve_api_host(
 
     Precedence:
       1. ``--host`` flag (explicit)
-      2. ``api_host`` persisted in ``<cwd>/.pi/genesis-tokens.json``
-         (a legacy ``host`` key is accepted — it is migrated on load)
+      2. ``api_host`` persisted in the resolved tokens file (the
+         nearest ancestor ``.pi/genesis-tokens.json``, or the pi
+         home's when no ancestor has one; a legacy ``host`` key is
+         accepted — it is migrated on load)
       3. Interactive prompt (when ``prompt=True``; login flow only)
       4. Error — every command must either know the host or have
          already logged in successfully once.
 
     Single source of truth: the host lives inside the tokens file,
-    set at login time. No TOML config, no XDG fallback, no global
-    path — the previous layering could drift (and did, in practice),
-    so it's gone.
+    set at login time. No TOML config, no XDG fallback — the previous
+    layering could drift (and did, in practice), so it's gone. The
+    pi home is the only shared location, and a project-local tokens
+    file always wins over it.
     """
     if flag_host:
         return flag_host
@@ -143,7 +149,7 @@ def _resolve_ui_host(
 
     Precedence:
       1. ``--ui-host`` flag (explicit)
-      2. ``ui_host`` persisted in ``<cwd>/.pi/genesis-tokens.json``
+      2. ``ui_host`` persisted in the resolved tokens file
       3. Interactive prompt (when ``prompt=True``; login flow only)
       4. Error — one line, naming the command that sets it.
 
@@ -231,13 +237,15 @@ def close_clients() -> None:
 
 
 def _cache_root(cwd: Optional[Path]) -> Path:
-    """The workspace root that owns the cache directory.
+    """The root that owns the cache directory: the token file's home.
 
-    Same resolution as the token store: an explicit ``--cwd`` when given,
-    otherwise the process working directory (which is the workspace pi
-    runs the extension in).
+    Derived from :func:`token_paths` — the parent of the ``.pi/``
+    directory holding the resolved tokens file — so the cache lives
+    next to the token file: project-local when a local token file
+    exists, the pi home otherwise. Cache entries are host-bound, so a
+    shared home cache cannot serve another server's documents.
     """
-    return cwd or Path.cwd()
+    return pi_cache_root(token_paths(cwd).tokens_path)
 
 
 def _cache_api_host(

@@ -47,9 +47,10 @@ from ._cli_helpers import (
     _resolve_api_host,
     _resolve_client,
     _resolve_ui_host,
+    _token_store,
 )
 from .api.client import GacAPIError, GacClient
-from .auth import AuthClient, TokenStore, token_paths
+from .auth import AuthClient
 from .dates import format_for_display, normalise_date
 from .formatters import (
     day_entry_template,
@@ -338,16 +339,18 @@ def auth_login(
     ),
     cwd: Optional[Path] = typer.Option(
         None, "--cwd",
-        help="Workspace root for token storage (defaults to $PWD).",
+        help="Pin token storage to <cwd>/.pi/ (no walk-up, no pi home). "
+             "Omit to walk up from $PWD to the pi home.",
     ),
 ) -> None:
     """Log in via OAuth2 password grant and persist tokens.
 
-    The API host and the UI host are persisted inside the tokens file at
-    ``<cwd>/.pi/gac-tokens.json`` (chmod 600), so subsequent commands
-    don't have to be told them again. To switch servers (or workspaces),
-    run ``gac auth logout`` first, then ``gac auth login`` with the
-    new --api-host.
+    The API host and the UI host are persisted inside the resolved
+    tokens file (``<cwd>/.pi/gac-tokens.json`` when ``--cwd`` is given,
+    otherwise the nearest ancestor's tokens file, or the pi home's)
+    (chmod 600), so subsequent commands don't have to be told them
+    again. To switch servers (or workspaces), run ``gac auth logout``
+    first, then ``gac auth login`` with the new --api-host.
     """
     final_host = _resolve_api_host(cwd=cwd, flag_host=api_host, prompt=True)
     final_ui_host = _resolve_ui_host(
@@ -356,7 +359,7 @@ def auth_login(
     final_user = username or _maybe_prompt_username()
     if password is None:
         password = _maybe_prompt_password(final_host, final_user)
-    store = TokenStore(token_paths(cwd or Path.cwd()).tokens_path)
+    store = _token_store(cwd)
     auth = AuthClient(final_host, store=store)
     try:
         auth.login(final_user, password, ui_host=final_ui_host)
@@ -374,7 +377,7 @@ def auth_status(
 ) -> None:
     """Show current auth state (both hosts + the token expiry)."""
     final_host = _resolve_api_host(cwd=cwd, flag_host=host, prompt=False)
-    store = TokenStore(token_paths(cwd or Path.cwd()).tokens_path)
+    store = _token_store(cwd)
     auth = AuthClient(final_host, store=store)
     tok = auth.current()
     if tok is None:
@@ -395,7 +398,7 @@ def auth_logout(
 ) -> None:
     """Clear stored tokens."""
     final_host = _resolve_api_host(cwd=cwd, flag_host=host, prompt=False)
-    store = TokenStore(token_paths(cwd or Path.cwd()).tokens_path)
+    store = _token_store(cwd)
     AuthClient(final_host, store=store).logout()
     typer.echo("Logged out (tokens cleared).")
 
@@ -411,7 +414,7 @@ def config_show(
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Show the workspace configuration (both hosts + the config file path)."""
-    store = TokenStore(token_paths(cwd or Path.cwd()).tokens_path)
+    store = _token_store(cwd)
     saved = store.load()
     payload = {
         "api_host": saved.api_host if saved else None,
@@ -441,7 +444,7 @@ def config_set_ui_host(
     API host has no setter: a token minted by one API is meaningless to
     another, so changing it means ``gac auth login``.
     """
-    store = TokenStore(token_paths(cwd or Path.cwd()).tokens_path)
+    store = _token_store(cwd)
     saved = store.load()
     if saved is None:
         _err(

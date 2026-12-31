@@ -17,12 +17,13 @@ import typer
 from pydantic import ValidationError
 
 from .. import _context_cache as context_cache
+from ..utils.pi_paths import pi_cache_root
 from ..utils.urls import InvalidBaseUrl, normalize_base
 from .api.client import GacClient
 from .auth import AuthClient, TokenStore, token_paths
 
 
-#: Cache sub-directory under ``<cwd>/.pi/`` for the GAC context
+#: Cache sub-directory under the token file's ``.pi/`` for the GAC context
 #: documents (persona, protocol, memory, synthesis).
 CACHE_DIR = "gac-cache"
 
@@ -50,6 +51,17 @@ def _err(msg: str) -> "typer.Exit":
 # ---------------------------------------------------------------------------
 
 
+def _token_store(cwd: Optional[Path]) -> TokenStore:
+    """The token store for ``cwd``.
+
+    Single place that resolves ``token_paths(cwd)`` — ``cwd`` is
+    passed through unchanged: ``None`` (no explicit ``--cwd``) is the
+    implicit case, walking up from the process cwd to the pi home,
+    and an explicit ``cwd`` is a hard pin at ``<cwd>/.pi/``.
+    """
+    return TokenStore(token_paths(cwd).tokens_path)
+
+
 def _resolve_api_host(
     *,
     cwd: Optional[Path],
@@ -60,15 +72,17 @@ def _resolve_api_host(
 
     Precedence:
       1. ``--host`` flag (explicit)
-      2. ``api_host`` persisted in ``<cwd>/.pi/gac-tokens.json``
-         (a legacy ``host`` key is accepted — it is migrated on load)
+      2. ``api_host`` persisted in the resolved tokens file (the
+         nearest ancestor ``.pi/gac-tokens.json``, or the pi home's
+         when no ancestor has one; a legacy ``host`` key is accepted
+         — it is migrated on load)
       3. Interactive prompt (when ``prompt=True``; login flow only)
       4. Error — every command must either know the host or have
          already logged in successfully once.
     """
     if flag_host:
         return flag_host
-    store = TokenStore(token_paths(cwd or Path.cwd()).tokens_path)
+    store = _token_store(cwd)
     saved = store.load()
     if saved and saved.api_host:
         return saved.api_host
@@ -89,7 +103,7 @@ def _resolve_ui_host(
 
     Precedence:
       1. ``--ui-host`` flag (explicit)
-      2. ``ui_host`` persisted in ``<cwd>/.pi/gac-tokens.json``
+      2. ``ui_host`` persisted in the resolved tokens file
       3. Interactive prompt (when ``prompt=True``; login flow only)
       4. Error — one line, naming the command that sets it.
 
@@ -99,7 +113,7 @@ def _resolve_ui_host(
     """
     if flag_ui_host:
         return _normalize_ui_host(flag_ui_host)
-    store = TokenStore(token_paths(cwd or Path.cwd()).tokens_path)
+    store = _token_store(cwd)
     saved = store.load()
     if saved and saved.ui_host:
         return _normalize_ui_host(saved.ui_host)
@@ -138,7 +152,7 @@ def _resolve_client(
         flag_host=host,
         prompt=False,
     )
-    store = TokenStore(token_paths(cwd or Path.cwd()).tokens_path)
+    store = _token_store(cwd)
     auth = AuthClient(final_host, store=store)
     return GacClient(final_host, auth)
 
@@ -149,13 +163,15 @@ def _resolve_client(
 
 
 def _cache_root(cwd: Optional[Path]) -> Path:
-    """The workspace root that owns the cache directory.
+    """The root that owns the cache directory: the token file's home.
 
-    Same resolution as the token store: an explicit ``--cwd`` when given,
-    otherwise the process working directory (which is the workspace pi
-    runs the extension in).
+    Derived from :func:`token_paths` — the parent of the ``.pi/``
+    directory holding the resolved tokens file — so the cache lives
+    next to the token file: project-local when a local token file
+    exists, the pi home otherwise. Cache entries are host-bound, so a
+    shared home cache cannot serve another server's documents.
     """
-    return cwd or Path.cwd()
+    return pi_cache_root(token_paths(cwd).tokens_path)
 
 
 def _cache_api_host(
@@ -172,7 +188,7 @@ def _cache_api_host(
     An explicit ``--host`` wins over the stored host — that is the host
     the read will actually hit, so that is what the entry must match.
     """
-    store = TokenStore(token_paths(cwd or Path.cwd()).tokens_path)
+    store = _token_store(cwd)
     saved = store.load()
     if saved is None or not saved.api_host:
         return None
@@ -250,4 +266,5 @@ __all__ = [
     "_resolve_api_host",
     "_resolve_client",
     "_resolve_ui_host",
+    "_token_store",
 ]

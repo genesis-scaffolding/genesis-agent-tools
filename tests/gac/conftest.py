@@ -58,7 +58,9 @@ def seed_tokens(tmp_path, monkeypatch):
         # ``cwd`` entirely and return the test-scoped path.
         return fake_paths
 
-    monkeypatch.setattr(_cli_mod, "token_paths", fake_token_paths)
+    # Every token-file read goes through ``_cli_helpers._token_store``
+    # (and therefore through the ``token_paths`` binding in that module),
+    # so patching that single binding covers the whole CLI.
     monkeypatch.setattr(_cli_helpers_mod, "token_paths", fake_token_paths)
     monkeypatch.setattr(_auth_mod, "token_paths", fake_token_paths)
 

@@ -55,10 +55,92 @@ from my_extensions.gmail.storage import (
 # ---------------------------------------------------------------------------
 
 
-def test_token_paths_uses_pi_under_cwd(tmp_path):
-    p = token_paths(tmp_path)
+def test_token_paths_explicit_cwd_is_a_hard_pin(tmp_path, monkeypatch):
+    """An explicit ``--cwd`` resolves only at ``<cwd>/.pi/`` — no walk
+    up, no pi home — even when an ancestor or the pi home holds a
+    file. Both files are pinned together.
+    """
+    home = tmp_path / "home"
+    pi_home = home / ".pi" / "agent"
+    pi_home.mkdir(parents=True)
+    (pi_home / "gmail-tokens.json").write_text("{}")
+    ancestor = tmp_path / "ancestor"
+    (ancestor / ".pi").mkdir(parents=True)
+    (ancestor / ".pi" / "gmail-config.json").write_text("{}")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    pinned = ancestor / "child"
+    pinned.mkdir()
+    p = token_paths(pinned)
+    assert p.config_path == pinned / ".pi" / "gmail-config.json"
+    assert p.tokens_path == pinned / ".pi" / "gmail-tokens.json"
+
+
+def test_token_paths_implicit_walks_up_to_ancestor(tmp_path, monkeypatch):
+    """``cwd=None`` walks up from the process cwd: a nested directory
+    finds the ancestor workspace's pair.
+    """
+    (tmp_path / ".pi").mkdir()
+    (tmp_path / ".pi" / "gmail-tokens.json").write_text("{}")
+    nested = tmp_path / "a" / "b"
+    nested.mkdir(parents=True)
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: nested))
+    p = token_paths()
     assert p.config_path == tmp_path / ".pi" / "gmail-config.json"
     assert p.tokens_path == tmp_path / ".pi" / "gmail-tokens.json"
+
+
+def test_token_paths_implicit_falls_back_to_pi_home(tmp_path, monkeypatch):
+    """No ancestor holds either file: the implicit lookup lands in
+    the pi home (``$HOME/.pi/agent``).
+    """
+    monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
+    home = tmp_path / "home"
+    nested = tmp_path / "work" / "sub"
+    nested.mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: nested))
+    p = token_paths()
+    assert p.config_path == home / ".pi" / "agent" / "gmail-config.json"
+    assert p.tokens_path == home / ".pi" / "agent" / "gmail-tokens.json"
+
+
+def test_token_paths_config_only_ancestor_anchors_the_pair(tmp_path, monkeypatch):
+    """A config-only ancestor (tokens deleted) anchors both files:
+    re-authentication writes locally instead of splitting config and
+    tokens across two directories.
+    """
+    (tmp_path / ".pi").mkdir()
+    (tmp_path / ".pi" / "gmail-config.json").write_text("{}")
+    nested = tmp_path / "sub"
+    nested.mkdir()
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: nested))
+    p = token_paths()
+    assert p.config_path == tmp_path / ".pi" / "gmail-config.json"
+    assert p.tokens_path == tmp_path / ".pi" / "gmail-tokens.json"
+
+
+def test_save_tokens_write_target_follows_resolution(tmp_path, monkeypatch):
+    """Writes land where reads resolve: with a local file present the
+    save updates it in place; with no local file it goes to the pi
+    home.
+    """
+    monkeypatch.delenv("PI_CODING_AGENT_DIR", raising=False)
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    (tmp_path / ".pi").mkdir()
+    (tmp_path / ".pi" / "gmail-tokens.json").write_text("{}")
+    nested = tmp_path / "sub"
+    nested.mkdir()
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: nested))
+    save_tokens(
+        GmailTokens(access_token="a", refresh_token="r", expiry=1), None
+    )
+    assert json.loads((tmp_path / ".pi" / "gmail-tokens.json").read_text())["accessToken"] == "a"
+    assert not (home / ".pi" / "agent" / "gmail-tokens.json").exists()
+
+    (tmp_path / ".pi" / "gmail-tokens.json").unlink()
+    save_tokens(GmailTokens(access_token="b", refresh_token="r", expiry=2), None)
+    assert json.loads((home / ".pi" / "agent" / "gmail-tokens.json").read_text())["accessToken"] == "b"
 
 
 # ---------------------------------------------------------------------------

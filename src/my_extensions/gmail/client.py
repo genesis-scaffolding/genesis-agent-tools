@@ -282,8 +282,9 @@ class GmailClient:
 
     The CLI constructs one per command, injecting the workspace's
     config + a ``load_tokens_fn`` / ``save_tokens_fn`` pair bound to
-    the current ``<cwd>``. Network I/O is fully stubbable via
-    ``fetch_impl``.
+    the resolved storage (``cwd=None`` walks up from the process cwd
+    to the pi home; an explicit ``cwd`` pins to ``<cwd>/.pi/``).
+    Network I/O is fully stubbable via ``fetch_impl``.
     """
 
     def __init__(
@@ -642,8 +643,18 @@ def get_and_render(client: GmailClient, msg_id: str) -> str:
 # ---------------------------------------------------------------------------
 
 
-def make_client(cwd: str, *, fetch_impl: Optional[FetchImpl] = None) -> GmailClient:
-    """Build a :class:`GmailClient` from a workspace cwd.
+def make_client(
+    cwd: Optional[str] = None,
+    *,
+    fetch_impl: Optional[FetchImpl] = None,
+) -> GmailClient:
+    """Build a :class:`GmailClient` for a workspace cwd.
+
+    ``cwd=None`` (the implicit case) resolves storage by walking up
+    from the process cwd to the pi home; an explicit ``cwd`` pins to
+    ``<cwd>/.pi/``. The raw value is threaded through to
+    :func:`.storage.load_config` / ``load_tokens`` / ``save_tokens``
+    unchanged.
 
     Looks up the persisted config; raises :class:`GmailAuthRequiredError`
     if no config has ever been saved (so the CLI can print "run

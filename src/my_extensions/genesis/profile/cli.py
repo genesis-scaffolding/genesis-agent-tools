@@ -15,7 +15,9 @@ Command surface:
 
 All subcommands share ``--cwd`` and ``--host`` so the user can route
 the call to a non-default workspace / server without leaving the
-command line. Auth is read from ``<cwd>/.pi/genesis-tokens.json``;
+command line. Auth is read from the resolved tokens file (``<cwd>/.pi/
+genesis-tokens.json`` when ``--cwd`` is given, otherwise the nearest
+ancestor's tokens file, or the pi home's);
 ``read`` / ``list`` will exit non-zero if no tokens are present.
 
 Output conventions (matches the rest of the genesis CLI):
@@ -24,8 +26,9 @@ Output conventions (matches the rest of the genesis CLI):
   ``write`` / ``edit`` / ``history`` / ``restore``.
 - Without ``--json``, the output is human-readable text suitable for
   interactive use.
-- ``read`` is served from the local context cache under
-  ``<cwd>/.pi/genesis-cache/`` while it is fresh (``--fresh`` forces a
+- ``read`` is served from the local context cache next to the
+  resolved token file (``.pi/genesis-cache/`` in a workspace, or the
+  pi home's when no workspace holds a token file) while it is fresh (``--fresh`` forces a
   re-fetch); every mutating command drops the entry it changed. ``list``
   is never cached: the assistant extension uses it as its reachability
   probe, so it must stay a real network call.

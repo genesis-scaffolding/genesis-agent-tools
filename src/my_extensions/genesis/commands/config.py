@@ -5,8 +5,9 @@ Command surface:
     genesis config show [--cwd ...] [--json]
     genesis config set-ui-host URL [--cwd ...]
 
-Both hosts live inside the tokens file at
-``<cwd>/.pi/genesis-tokens.json``. Errors exit non-zero with one line on
+Both hosts live inside the resolved tokens file (``<cwd>/.pi/
+genesis-tokens.json`` when ``--cwd`` is given, otherwise the nearest
+ancestor's tokens file, or the pi home's). Errors exit non-zero with one line on
 stderr and never expose a traceback for an ordinary API or input error.
 
 The sub-app is grafted onto the root app by

@@ -10,8 +10,9 @@ Command surface:
 
 Conventions:
 
-- All subcommands accept ``--cwd`` to override the workspace path
-  (defaults to ``$PWD``).
+- All subcommands accept ``--cwd`` to pin token/config storage to
+  ``<cwd>/.pi/``. Without it, resolution walks up from ``$PWD`` to the
+  nearest ancestor holding a config/token file, then to the pi home.
 - ``--client-id`` and ``--client-secret`` on ``gmail auth`` override
   the env vars and persisted config.
 - Errors print to stderr and exit 1. The CLI translates
@@ -154,7 +155,8 @@ def auth_cmd(
     ),
     cwd: Optional[Path] = typer.Option(
         None, "--cwd",
-        help="Workspace root for token/config storage (defaults to $PWD).",
+        help="Pin token/config storage to <cwd>/.pi/ (no walk-up, no pi home). "
+             "Omit to walk up from $PWD to the pi home.",
     ),
 ) -> None:
     """Run the OAuth flow, persist tokens + config.
@@ -168,12 +170,11 @@ def auth_cmd(
     anywhere, and paste the final (failing) 127.0.0.1 redirect URL back
     at the prompt.
     """
-    effective_cwd = str(cwd or _default_cwd())
     result = run_auth_flow(
         client_id=client_id,
         client_secret=client_secret,
         timeout_ms=timeout_ms,
-        cwd=effective_cwd,
+        cwd=str(cwd) if cwd is not None else None,
         manual=manual,
     )
     if result.ok:
@@ -290,7 +291,8 @@ def list_cmd(
     ),
     cwd: Optional[Path] = typer.Option(
         None, "--cwd",
-        help="Workspace root for token/config storage (defaults to $PWD).",
+        help="Pin token/config storage to <cwd>/.pi/ (no walk-up, no pi home). "
+             "Omit to walk up from $PWD to the pi home.",
     ),
 ) -> None:
     """List recent Gmail messages.
@@ -318,9 +320,8 @@ def list_cmd(
     else:
         effective_query = query
 
-    effective_cwd = str(cwd or _default_cwd())
     try:
-        client = make_client(effective_cwd)
+        client = make_client(str(cwd) if cwd is not None else None)
     except GmailAuthRequiredError as exc:
         _err(str(exc))
 
@@ -368,15 +369,15 @@ def get_cmd(
     msg_id: str = typer.Argument(..., help="Gmail message ID (from `gmail list` output)."),
     cwd: Optional[Path] = typer.Option(
         None, "--cwd",
-        help="Workspace root for token/config storage (defaults to $PWD).",
+        help="Pin token/config storage to <cwd>/.pi/ (no walk-up, no pi home). "
+             "Omit to walk up from $PWD to the pi home.",
     ),
 ) -> None:
     """Fetch one message by ID and print its full content (headers + body)."""
     if not _looks_like_msg_id(msg_id):
         _err(f"Invalid message ID: {msg_id!r} (expected 8–40 hex characters)")
-    effective_cwd = str(cwd or _default_cwd())
     try:
-        client = make_client(effective_cwd)
+        client = make_client(str(cwd) if cwd is not None else None)
     except GmailAuthRequiredError as exc:
         _err(str(exc))
     try:
@@ -535,7 +536,8 @@ def attach_cmd(
     ),
     cwd: Optional[Path] = typer.Option(
         None, "--cwd",
-        help="Workspace root for token/config storage (defaults to $PWD).",
+        help="Pin token/config storage to <cwd>/.pi/ (no walk-up, no pi home). "
+             "Omit to walk up from $PWD to the pi home.",
     ),
 ) -> None:
     """Download attachments from a Gmail message to disk.
@@ -565,11 +567,13 @@ def attach_cmd(
     if not _looks_like_msg_id(msg_id):
         _err(f"Invalid message ID: {msg_id!r} (expected 8-40 hex characters)")
 
-    effective_cwd = str(cwd or _default_cwd())
     try:
-        client = make_client(effective_cwd)
+        client = make_client(str(cwd) if cwd is not None else None)
     except GmailAuthRequiredError as exc:
         _err(str(exc))
+
+    # A concrete directory is needed only for the attachment outdir.
+    effective_cwd = str(cwd or _default_cwd())
 
     # Fetch the full message — we need the payload tree to discover
     # attachment metadata (filename, mimeType, size, attachmentId).
@@ -676,7 +680,8 @@ def mark_read_cmd(
     ),
     cwd: Optional[Path] = typer.Option(
         None, "--cwd",
-        help="Workspace root for token/config storage (defaults to $PWD).",
+        help="Pin token/config storage to <cwd>/.pi/ (no walk-up, no pi home). "
+             "Omit to walk up from $PWD to the pi home.",
     ),
 ) -> None:
     """Mark one or more messages as read.
@@ -706,9 +711,8 @@ def mark_read_cmd(
             "(expected 8–40 hex characters)"
         )
 
-    effective_cwd = str(cwd or _default_cwd())
     try:
-        client = make_client(effective_cwd)
+        client = make_client(str(cwd) if cwd is not None else None)
     except GmailAuthRequiredError as exc:
         _err(str(exc))
 
@@ -784,7 +788,8 @@ def _print_refresh_issue_info(tokens: GmailTokens, *, now_ms: int) -> None:
 def status_cmd(
     cwd: Optional[Path] = typer.Option(
         None, "--cwd",
-        help="Workspace root for token/config storage (defaults to $PWD).",
+        help="Pin token/config storage to <cwd>/.pi/ (no walk-up, no pi home). "
+             "Omit to walk up from $PWD to the pi home.",
     ),
     probe: bool = typer.Option(
         False, "--probe",
@@ -796,24 +801,26 @@ def status_cmd(
     ``--probe`` performs one refresh-token grant against Google. It
     verifies the refresh token without spending a Gmail API call.
     """
+    # _auth_command needs a concrete directory for the hint; token
+    # resolution keeps the raw --cwd (None = implicit, walk up + pi home).
     effective_cwd = str(cwd or _default_cwd())
     auth_cmd = _auth_command(effective_cwd)
-    paths = token_paths(effective_cwd)
+    paths = token_paths(cwd)
 
-    if not has_tokens(effective_cwd):
+    if not has_tokens(cwd):
         _err(
             f"Not configured. Token file missing at {paths.tokens_path}.\n"
             f"Run `{auth_cmd}` to set up."
         )
 
-    tokens = load_tokens(effective_cwd)
+    tokens = load_tokens(cwd)
     if tokens is None:
         _err(
             f"Tokens present but unreadable at {paths.tokens_path}.\n"
             f"Delete the file and run `{auth_cmd}` to re-authorize."
         )
 
-    config = load_config(effective_cwd)
+    config = load_config(cwd)
     if config is not None:
         typer.echo(f"OAuth client id: {_display_client_id(config.client_id)}")
 

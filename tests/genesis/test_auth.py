@@ -107,23 +107,95 @@ def test_token_store_clear_missing_is_noop(tmp_path):
     TokenStore(tmp_path / "nope.json").clear()  # Should not raise.
 
 
-def test_token_paths_uses_pi_under_cwd(tmp_path):
-    """Tokens live under ``<cwd>/.pi/`` — same project-scoped
-    convention as gmail. Multi-user workspaces get isolated auth
-    because each ``<cwd>`` resolves to its own tokens file.
+def test_token_paths_explicit_cwd_is_a_hard_pin(tmp_path, monkeypatch):
+    """An explicit ``--cwd`` resolves only at ``<cwd>/.pi/`` — no
+    walk up, no pi home — even when an ancestor or the pi home holds
+    a tokens file.
     """
-    p = token_paths(tmp_path)
-    assert p.tokens_path == tmp_path / ".pi" / "genesis-tokens.json"
+    home = tmp_path / "home"
+    pi_home = home / ".pi" / "agent"
+    pi_home.mkdir(parents=True)
+    (pi_home / "genesis-tokens.json").write_text("{}")
+    ancestor = tmp_path / "ancestor"
+    (ancestor / ".pi").mkdir(parents=True)
+    (ancestor / ".pi" / "genesis-tokens.json").write_text("{}")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    pinned = ancestor / "child"
+    pinned.mkdir()
+    p = token_paths(pinned)
+    assert p.tokens_path == pinned / ".pi" / "genesis-tokens.json"
+
+
+def test_token_paths_implicit_walks_up_to_ancestor(tmp_path, monkeypatch):
+    """``cwd=None`` walks up from the process cwd: a nested directory
+    finds the ancestor workspace's tokens file.
+    """
+    (tmp_path / ".pi").mkdir(exist_ok=True)
+    (tmp_path / ".pi" / "genesis-tokens.json").write_text("{}")
+    nested = tmp_path / "a" / "b"
+    nested.mkdir(parents=True)
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: nested))
+    assert token_paths().tokens_path == tmp_path / ".pi" / "genesis-tokens.json"
+
+
+def test_token_paths_implicit_falls_back_to_pi_home(tmp_path, monkeypatch):
+    """No ancestor holds a tokens file: the implicit lookup lands in
+    the pi home (``$HOME/.pi/agent``).
+    """
+    home = tmp_path / "home"
+    nested = tmp_path / "work" / "sub"
+    nested.mkdir(parents=True)
+    # The autouse conftest seeds tmp_path/.pi/genesis-tokens.json; remove
+    # it so this test exercises the pi-home fallback.
+    (tmp_path / ".pi" / "genesis-tokens.json").unlink()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: nested))
+    assert token_paths().tokens_path == home / ".pi" / "agent" / "genesis-tokens.json"
+
+
+def test_token_paths_project_local_beats_home(tmp_path, monkeypatch):
+    """A project-local tokens file always wins over the pi home."""
+    home = tmp_path / "home"
+    (home / ".pi" / "agent").mkdir(parents=True)
+    (home / ".pi" / "agent" / "genesis-tokens.json").write_text("{}")
+    (tmp_path / ".pi").mkdir(exist_ok=True)
+    (tmp_path / ".pi" / "genesis-tokens.json").write_text("{}")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    assert token_paths(tmp_path).tokens_path == tmp_path / ".pi" / "genesis-tokens.json"
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: tmp_path))
+    assert token_paths().tokens_path == tmp_path / ".pi" / "genesis-tokens.json"
+
+
+def test_write_target_follows_resolution(tmp_path, monkeypatch):
+    """A save through the resolved path lands in the pi home when no
+    ancestor holds a tokens file, and in the ancestor when one does.
+    """
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    (tmp_path / ".pi" / "genesis-tokens.json").unlink()  # drop conftest seed
+    nested = tmp_path / "sub"
+    nested.mkdir()
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: nested))
+    TokenStore(token_paths().tokens_path).save(_tok())
+    assert (home / ".pi" / "agent" / "genesis-tokens.json").is_file()
+
+    (tmp_path / ".pi" / "genesis-tokens.json").write_text("{}")
+    TokenStore(token_paths().tokens_path).save(_tok())
+    assert (tmp_path / ".pi" / "genesis-tokens.json").is_file()
 
 
 def test_token_paths_does_not_read_xdg(tmp_path, monkeypatch):
-    """Sanity-check: there's no XDG / global fallback. Setting
-    ``XDG_DATA_HOME`` must not affect the resolved path; tokens are
-    strictly per-workspace.
+    """Setting ``XDG_DATA_HOME`` must not affect the resolved path.
+    The fallback is the pi home (``$HOME/.pi/agent``), never XDG.
     """
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
-    p = token_paths(tmp_path)
-    assert p.tokens_path == tmp_path / ".pi" / "genesis-tokens.json"
+    home = tmp_path / "home"
+    # Remove the conftest-seeded token file so the walk finds nothing.
+    (tmp_path / ".pi" / "genesis-tokens.json").unlink()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: tmp_path))
+    p = token_paths()
+    assert p.tokens_path == home / ".pi" / "agent" / "genesis-tokens.json"
     assert "xdg" not in str(p.tokens_path)
 
 

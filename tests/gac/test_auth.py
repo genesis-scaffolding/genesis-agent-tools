@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import stat
+from pathlib import Path
 import time
 
 import httpx
@@ -110,9 +111,76 @@ def test_token_store_clear_removes_file(tmp_path):
     assert not path.exists()
 
 
-def test_token_paths_is_project_scoped(tmp_path):
-    paths = token_paths(tmp_path)
-    assert paths.tokens_path == tmp_path / ".pi" / "gac-tokens.json"
+def test_token_paths_explicit_cwd_is_a_hard_pin(tmp_path, monkeypatch):
+    """An explicit ``--cwd`` resolves only at ``<cwd>/.pi/`` — no
+    walk up, no pi home — even when an ancestor or the pi home holds
+    a tokens file.
+    """
+    home = tmp_path / "home"
+    pi_home = home / ".pi" / "agent"
+    pi_home.mkdir(parents=True)
+    (pi_home / "gac-tokens.json").write_text("{}")
+    ancestor = tmp_path / "ancestor"
+    (ancestor / ".pi").mkdir(parents=True)
+    (ancestor / ".pi" / "gac-tokens.json").write_text("{}")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    pinned = ancestor / "child"
+    pinned.mkdir()
+    paths = token_paths(pinned)
+    assert paths.tokens_path == pinned / ".pi" / "gac-tokens.json"
+
+
+def test_token_paths_implicit_walks_up_and_falls_back_to_home(tmp_path, monkeypatch):
+    """``cwd=None`` walks up from the process cwd to the nearest
+    ancestor holding a tokens file, and falls back to the pi home
+    when no ancestor has one.
+    """
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    (tmp_path / ".pi").mkdir(exist_ok=True)
+    (tmp_path / ".pi" / "gac-tokens.json").write_text("{}")
+    nested = tmp_path / "a" / "b"
+    nested.mkdir(parents=True)
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: nested))
+    assert token_paths().tokens_path == tmp_path / ".pi" / "gac-tokens.json"
+
+    # Remove the ancestor file: the walk now finds nothing, so the
+    # implicit lookup falls back to the pi home.
+    (tmp_path / ".pi" / "gac-tokens.json").unlink()
+    bare = tmp_path / "bare" / "sub"
+    bare.mkdir(parents=True)
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: bare))
+    assert token_paths().tokens_path == home / ".pi" / "agent" / "gac-tokens.json"
+
+
+def test_write_target_follows_resolution(tmp_path, monkeypatch):
+    """A save through the resolved path lands in the pi home when no
+    ancestor holds a tokens file, and in the ancestor when one does.
+    """
+    home = tmp_path / "home"
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    (tmp_path / ".pi" / "gac-tokens.json").unlink()  # drop conftest seed
+    nested = tmp_path / "sub"
+    nested.mkdir()
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: nested))
+    TokenStore(token_paths().tokens_path).save(_tok())
+    assert (home / ".pi" / "agent" / "gac-tokens.json").is_file()
+
+    (tmp_path / ".pi" / "gac-tokens.json").write_text("{}")
+    TokenStore(token_paths().tokens_path).save(_tok())
+    assert (tmp_path / ".pi" / "gac-tokens.json").is_file()
+
+
+def test_token_paths_project_local_beats_home(tmp_path, monkeypatch):
+    """A project-local tokens file always wins over the pi home."""
+    home = tmp_path / "home"
+    (home / ".pi" / "agent").mkdir(parents=True)
+    (home / ".pi" / "agent" / "gac-tokens.json").write_text("{}")
+    (tmp_path / ".pi").mkdir(exist_ok=True)
+    (tmp_path / ".pi" / "gac-tokens.json").write_text("{}")
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(Path, "cwd", classmethod(lambda cls: tmp_path))
+    assert token_paths().tokens_path == tmp_path / ".pi" / "gac-tokens.json"
 
 
 # ---------------------------------------------------------------------------
