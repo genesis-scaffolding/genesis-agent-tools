@@ -26,7 +26,7 @@ def test_read_header_returns_the_session_record():
     header = read_header(BASIC)
     assert header["type"] == "session"
     assert header["id"] == "s-basic01"
-    assert header["cwd"] == "/home/gentran/Documents/my-agent-skills"
+    assert header["cwd"] == "/home/gentran/Documents/my-agent-skills"  # recorded cwd of the raw fixture
 
 
 def test_read_records_skips_blank_and_broken_lines(tmp_path):
@@ -46,7 +46,7 @@ def test_parse_session_reads_header_and_messages():
     session = parse_session(BASIC)
     assert session is not None
     assert session.id == "s-basic01"
-    assert session.cwd == "/home/gentran/Documents/my-agent-skills"
+    assert session.cwd == "/home/gentran/Documents/my-agent-skills"  # recorded cwd of the raw fixture
     assert session.start == datetime(2026, 10, 23, 6, 52, 43, 982000, tzinfo=timezone.utc)
     # The chain holds every message, system included.
     assert [m.role for m in session.messages] == [
