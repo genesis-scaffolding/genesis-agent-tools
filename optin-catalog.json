@@ -108,6 +108,24 @@
   "skill": "~/.agents/skills/meta-create-orchestration"
  },
  {
+  "name": "director",
+  "description": "The director role: a senior executive agent that owns a domain, manages its pipeline and backlog, dispatches coordinators, and makes real decisions inside a charter. Load together with a domain director skill that defines the domain. Triggers: 'act as the director', 'director wake-up', 'director <domain> pass'.",
+  "extension": null,
+  "skill": "~/.agents/skills/director"
+ },
+ {
+  "name": "director-se",
+  "description": "The software-engineering director: a subclass instantiation of the director role for software engineering pipelines. Owns the SE backlog projects, delegates all pipeline execution to orchestrator agents, handles the SE pipeline's human gates, and starts new software projects through initiatives. Runs on the director skill, which must be loaded first.",
+  "extension": null,
+  "skill": "~/.agents/skills/director-se"
+ },
+ {
+  "name": "meta-create-director",
+  "description": "Create a director: an executive agent that owns a domain, manages its pipeline and backlog, and decides inside a charter. Two scenarios: instantiate a known domain director skill (e.g. SE), or create a new director type from scratch. Interactive, with the user at the helm. Triggers: 'create a director', 'hire a director', 'set up a director', 'new director type'.",
+  "extension": null,
+  "skill": "~/.agents/skills/meta-create-director"
+ },
+ {
   "name": "coordinate-oss-investigation",
   "description": "Open-source investigation pipeline: a repo identifier plus stated information needs in, a technical dossier out (architecture, stack, deployment/config, execution flow, answers to the needs). Runs on coordinate-pipeline. Triggers: 'advance the investigation tasks', 'investigate <repo>', 'dossier for <repo>'.",
   "extension": null,
