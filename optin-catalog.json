@@ -102,6 +102,12 @@
   "skill": "~/.agents/skills/pisess"
  },
  {
+  "name": "meta-create-skill",
+  "description": "Create a new skill: design its structure with the user, draft the SKILL.md in the three sections (concept and role, tools and artefacts, playbooks), and install it. Triggers: 'create a skill', 'write a skill', 'new skill for', 'make a skill that'.",
+  "extension": null,
+  "skill": "~/.agents/skills/meta-create-skill"
+ },
+ {
   "name": "meta-create-orchestration",
   "description": "Create a new pipeline-orchestration skill (coordinate-<domain>) by working through the design with the user: goal, unit of work and project, the state machine (audited), per-stage details, then the full SKILL.md draft. The generated skill runs on the shared coordinate-pipeline protocol. Trigger: 'create a new orchestration skill', 'design a new pipeline skill', 'I want a new kind of pipeline'.",
   "extension": null,
