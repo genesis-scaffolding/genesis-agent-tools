@@ -155,8 +155,9 @@ the exception report, which goes in the daily journal:
 ## The charter
 
 The charter is a `project`-type journal attached to the director's
-project. It is the constitution: it changes rarely, and only by
-human approval. It has five sections:
+project. It is the permanent constitution: it changes rarely, and
+only by human approval. It carries no goals, priorities, cadence,
+or probation; those belong to the season brief. It has five sections:
 
 1. **Role and domain.** What the director is, the domain it owns,
    the hierarchy it sits in.
@@ -175,8 +176,11 @@ human approval. It has five sections:
 
 The season brief is a `project`-type journal attached to the
 director's project, one per period. It is the operating plan: it
-changes when the period changes, and the human approves it. It has
-eight sections:
+changes when the period changes, and the human approves it. It is
+the conversation about what the director should focus on for this
+period, and what it should hold off on. It derives from the yearly
+and monthly journals when they exist, and stands alone when they do
+not. It has eight sections:
 
 1. **Period and links.** The period, the yearly and monthly journals
    it derives from, and any stale link flagged.
@@ -341,6 +345,30 @@ the domain skill). No human is present. The pass:
 The pass ends only when every in-scope item is at a red escalation,
 blocked, failed, in flight, or done, and the exception report is
 written.
+
+## Escalating
+
+An escalation is a red decision the director cannot make alone. It
+is written to two places, in this order:
+
+1. **The decision log.** A `note` entry, in the shape the decision
+   log section defines, carrying: the decision needed, the options,
+   a recommendation, the risk of waiting, and a deadline.
+2. **The exception report.** The same escalation, in the daily
+   journal, with a pointer to the decision log entry. The exception
+   report is the surface the human reads every morning.
+
+The gate stays at its state tag until the human decides. The
+director does not re-decide an escalated gate on a later pass, and
+it does not re-dispatch the work behind it. When the human decides,
+the decision is recorded as a human override, with the reason, and
+the coordinator records the state flip.
+
+ntfy is used only for urgent interrupts, and only when the season
+brief's urgent threshold is met: a red decision with a deadline
+under 24 hours, a dead dispatch, or a worker blocked for over 24
+hours. The message carries the director project UID and the decision
+log reference. ntfy is the alarm bell, not the filing cabinet.
 
 ## Initiatives
 

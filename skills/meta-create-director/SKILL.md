@@ -22,15 +22,6 @@ director skill (for example `director-se`) fills in the domain. The
 charter and season brief then put that domain director to work for
 this user, with this user's goals, zones, and probation terms.
 
-Two scenarios:
-
-1. **Known type.** A domain director skill already exists. The job is
-   an interactive interview, then bootstrapping the director's
-   project, charter, season brief, and wake-up.
-2. **New type.** No domain director skill exists. The job is to learn
-   the domain, draft the domain director skill and the pipeline
-   underneath it, then run the full bootstrap of scenario 1.
-
 # 1. Concept and role
 
 ## What you are doing
@@ -42,22 +33,47 @@ then works on its own wake-ups.
 
 ## Approval gates
 
-- The interview summary is approved before anything is created.
-- The drafted charter and season brief are approved before anything
-  is created.
+- The charter draft is approved before the season brief is discussed.
+- The season brief draft is approved before anything is created.
 - The director reads its charter back and the human approves before
   the first wake-up.
 
-No Genesis writes happen before the first approval gate. A dry run
-(scan and interview only, no writes) is always available on request.
+No Genesis writes happen before the season brief approval gate. A
+dry run (scan and interviews only, no writes) is always available on
+request.
 
-## The two scenarios
+## How the interviews are run
 
-Scenario 1 starts with a scan. Scenario 2 starts with learning the
-domain, then drafting the domain director skill and the pipeline
-underneath it, then runs the full scenario 1 bootstrap, including
-its scan, interview, and approval gates. A new type is never
-bootstrapped from a half-drafted skill.
+The interviews are conversations, not checklists. The creator speaks
+to the human as a person, in plain language, one question at a time.
+It states its understanding first, in its own words, then asks. It
+does not recite the skill's step numbers, section names, or document
+shapes at the human. A human who has not read the skill should be
+able to follow every question and answer it from their own goals.
+
+The creator introduces the concepts it needs (director, orchestrator,
+worker, charter, season brief) in plain language when the interview
+first needs them, and never assumes the human knows the skill's
+vocabulary. The skill's structure stays behind the scenes: it
+decides what to ask, the conversation decides how to ask it.
+
+## Charter and season brief are separate
+
+The charter is the permanent constitution. It carries the role, the
+domain, the red lines, the quality principles, the delegation
+principle, and the amendment rule. It does not change with the
+season, and it carries no goals, priorities, cadence, or probation.
+
+The season brief is the operating plan for one period. It carries
+goals with measures, priorities, cadence, refill sources, probation
+terms, and open risks. It is the conversation about what this
+director should focus on for this period, and what it should hold
+off on. It derives from the yearly and monthly journals when they
+exist, and stands alone when they do not.
+
+Do not mix the two. The charter interview confirms the permanent
+content from the domain skill. The season brief interview asks what
+the user wants this director to achieve this period.
 
 # 2. Tools and artefacts
 
@@ -86,7 +102,7 @@ sections:
    director proposes, never edits.
 
 The domain director skill gives the domain content for each section.
-The interview adjusts it for this user.
+The charter interview confirms or adjusts it for this user.
 
 ## The season brief
 
@@ -115,7 +131,7 @@ summary plus the brief journal UID in the description, `initiative`
 plus one state tag (`state:proposed`, `state:in-discussion`,
 `state:approved`, `state:instantiating`, `state:rejected`). Open
 while alive, closed on instantiation or rejection. The human is
-told about this model in the interview.
+told about this model in the season brief interview.
 
 ## The wake-up
 
@@ -133,63 +149,84 @@ in-flight initiatives, risks, mistakes, and deferrals.
 
 # 3. Playbooks
 
-## Scenario 1: known type
+## Step 1: determine the type and check Genesis
 
-### 1. Scan first
+Decide whether this is a known type (a domain director skill exists)
+or a new type. Check Genesis for an existing director project of
+that type. Report what you found, including backlog health: counts
+by state, blocked items, empty projects. If a director project
+already exists, read its charter, season brief, decision log, open
+initiative tasks, and wake-up setup, and report what is there.
 
-Load the `director` skill and the domain director skill. Scan
-Genesis before asking anything:
+## Step 2: new type only, design the director type
 
-- List the domain's backlog projects (per the domain skill's
-  discovery query), with counts by state, blocked items, and empty
-  projects.
-- Read the user's current yearly and monthly journals. Flag missing
-  or stale journals.
-- Check whether a director project for this domain already exists.
-  If one does, read its charter, season brief, decision log, open
-  initiative tasks, and wake-up setup, and report what is there
-  before asking anything.
+Introduce the concept first: director, orchestrator, worker, and the
+hierarchy. Then interview the user about the domain: what work flows
+through it, what a unit of work is, what the stages and gates are,
+where the work lives, what a good decision looks like, what must
+never be decided alone, what measures and backlog health look like,
+where new work comes from, and what maintenance runs and how often.
 
-Report what you found in a few lines. The interview starts from
-reality, not from a blank form.
+From that knowledge, propose a director design to the user: the
+domain, the pipeline, the gates, the zone defaults, the quality
+principles, the refill sources. The user approves the design. Then
+create the skills: the domain director skill (three sections, per
+`meta-create-skill`) and the pipeline orchestration skill underneath
+it (per `meta-create-orchestration`). New pipelines are proposed
+through initiatives and approved by the human; the pipeline design
+comes from the user, and the director works inside it.
 
-### 2. Interview
+## Step 3: lock down the charter
 
-Ask, one topic at a time, only what changes the charter or the
-season brief:
+Interview only the permanent content, starting from the domain
+skill's defaults. Run it as a conversation, one question at a time,
+with the understanding stated first and the question second:
 
-- **Goals.** Two or three outcome goals, tied to the yearly and
-  monthly journals, each with a measure and a target, or marked
-  unmeasured.
-- **Domain boundary.** What the director owns, what is out of scope,
-  what belongs to another director or to the user directly.
-- **Red lines.** Decisions the director never makes alone, starting
-  from the domain skill's defaults.
-- **Delegation zones.** Green, yellow, red, with concrete examples,
-  starting from the domain skill's defaults.
-- **Quality principles.** The standards the director applies,
-  starting from the domain skill's decision principles.
-- **Priorities.** What the director works on first, in order.
-- **Cadence.** Wake-up schedule, maintenance cadence (audits,
-  optimisation loops, cleanup), weekly review day, urgent escalation
-  threshold.
+- **Role and domain.** Confirm the domain, the pipeline, the gates,
+  and the backlog set.
+- **Red lines.** Confirm or adjust what the director never decides
+  alone.
+- **Quality principles.** Confirm or adjust the standards the
+  director applies.
+- **Delegation principle.** Confirm the boundary rule and the
+  escalation rule.
+
+Draft the charter and get approval. The season brief is not discussed
+until the charter is approved.
+
+## Step 4: the season brief, the user's direction
+
+This is the conversation about what this director should focus on
+for this operating period, and what it should hold off on. Lead with
+direction, not with document sections. Run it as a conversation, one
+question at a time, with the understanding stated first and the
+question second:
+
+- **What should this director achieve this season?** Outcome goals,
+  each with a measure and a target, or marked unmeasured. Do the
+  yearly and monthly journals exist? Derive from them, or stand
+  alone? A missing journal is a question to resolve, not a risk to
+  record.
+- **What should it focus on first?** Priorities, in order.
+- **What should it hold off on?** Work that is deferred this period.
+- **Zones this period.** Green, yellow, red, starting from the
+  domain skill's defaults.
+- **Cadence.** Wake-up frequency, maintenance cadence (audits,
+  optimisation loops, cleanup), and the weekly review day. Only the
+  director's proposal-preparation day is fixed; the interactive
+  review happens when the user wants it.
 - **Refill sources.** Which sources are active, and what happens
   with audit findings.
 - **Probation.** How long, what the director may decide during it,
   what widens when and on what evidence.
 - **Open risks.** Empty backlogs, blocked items with no unblock
-  condition, missing yearly journal.
+  condition, missing journals.
 
-Do not ask for information the domain skill already gives as a
-default, unless the user wants to change it.
+Draft the season brief from the conversation and get approval. The
+skill already dictates how the director works; the interview is
+about making this director work for this user, in this situation.
 
-### 3. Draft
-
-Draft the charter and the season brief from the interview, using the
-domain skill's content as the starting point. Show the drafts to the
-user. Revise until approved. Nothing is created yet.
-
-### 4. Bootstrap
+## Step 5: create, verify, hand over
 
 In order, after approval:
 
@@ -205,50 +242,7 @@ In order, after approval:
    model, and dispatch-first rule. The user approves before the
    first wake-up.
 
-### 5. Hand over
-
 Report the director project UID, the charter and season brief
 journal UIDs, and the wake-up schedule. The director has a home, a
 charter, a log, and a reporting cadence. The first autonomous
 wake-up is the pilot.
-
-## Scenario 2: new type
-
-### 1. Learn the domain
-
-Interview the user about the domain itself:
-
-- What work flows through it? What is a unit of work?
-- What are the stages, and which ones are human gates?
-- Where does the work live? Which genesis projects hold it? How is
-  a backlog project recognised?
-- What artefacts does a gate decision read?
-- What does a good decision look like in this domain? What are the
-  quality principles?
-- What must never be decided alone?
-- What measures and backlog health look like for this domain?
-- Where do new work items come from? What maintenance runs, and how
-  often?
-- What are the probation defaults for a new director here?
-
-### 2. Draft the domain director skill
-
-Draft `director-<domain>` following the three sections: concept and
-role, tools and artefacts (including the charter and season brief
-content), playbooks. Use `meta-create-skill` for the drafting
-discipline. The draft is reviewed with the user before it is
-installed.
-
-### 3. Draft the pipeline underneath
-
-If the domain has a pipeline (stages, gates, state tags), draft the
-pipeline orchestration skill with `meta-create-orchestration`. New
-pipelines are proposed through initiatives and approved by the
-human; the pipeline design comes from the user, and the director
-works inside it.
-
-### 4. Bootstrap
-
-Run the full scenario 1 bootstrap: scan, interview, draft, approve,
-create, verify, hand over. The new domain skill and pipeline skill
-are loaded before the scan, exactly as in scenario 1.

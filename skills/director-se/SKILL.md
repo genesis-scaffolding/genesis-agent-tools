@@ -82,8 +82,9 @@ before you decide.
 
 ## The charter, SE content
 
-The charter has the five sections the `director` skill defines. The
-SE content for each:
+The charter has the five sections the `director` skill defines. It
+is permanent: no goals, priorities, cadence, or probation. The SE
+content for each:
 
 1. **Role and domain.** SE director, the `coordinate-software-engineering`
    pipeline on `coordinate-pipeline`, the two gates (plan approval,
@@ -103,7 +104,9 @@ SE content for each:
 ## The season brief, SE content
 
 The season brief has the eight sections the `director` skill defines.
-The SE content for each:
+It is the operating plan for one period, and the conversation about
+what the SE director should focus on this period. The SE content for
+each:
 
 1. **Period and links.** Yearly and monthly journals, flagged if
    missing.
